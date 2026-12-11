@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/protocol/jm_api.dart';
 import '../../core/protocol/models.dart';
+import '../../services/local_store.dart';
 import '../../widgets/album_card.dart';
 import '../../widgets/cover_image.dart';
 import '../../widgets/feedback.dart';
@@ -29,8 +31,9 @@ class _FavoritesPageState extends State<FavoritesPage> {
   // 「收藏多很难找」，主要痛点是已加载内容查找，非未加载内容发现）。
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
-  // 展示模式：false=列表（默认），true=宫格。
-  bool _grid = false;
+  // 展示模式：false=列表，true=宫格。
+  // v0.1.5 修复：显示模式持久化（此前每次进入重置为列表）。
+  bool _grid = LocalStore.instance.getBoolSync('fav_display_grid', false);
 
   final List<SearchAlbum> _items = <SearchAlbum>[];
   final List<FavoriteFolder> _folders = <FavoriteFolder>[];
@@ -288,7 +291,11 @@ class _FavoritesPageState extends State<FavoritesPage> {
             icon: Icon(_grid
                 ? Icons.view_list_rounded
                 : Icons.grid_view_rounded),
-            onPressed: () => setState(() => _grid = !_grid),
+            onPressed: () {
+              setState(() => _grid = !_grid);
+              // 持久化显示模式：下次进入保持上次的选择。
+              LocalStore.instance.setBool('fav_display_grid', _grid);
+            },
           ),
           // 排序：液态玻璃自定义弹出框（替代系统 PopupMenu）。
           IconButton(
@@ -356,7 +363,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
               ),
             ),
           ),
-          // 收藏夹切换条
+          // 收藏夹切换条：v0.1.5 长按删除（去除每个条目的 X 删除标识）。
           if (_folders.isNotEmpty)
             SizedBox(
               height: 48,
@@ -379,14 +386,19 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   ..._folders.map(
                     (FavoriteFolder f) => Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: InputChip(
-                        label: Text(f.name),
-                        selected: _fid == f.fid,
-                        onSelected: (_) {
-                          setState(() => _fid = f.fid);
-                          _load();
+                      child: GestureDetector(
+                        onLongPress: () {
+                          HapticFeedback.mediumImpact();
+                          _delFolder(f);
                         },
-                        onDeleted: () => _delFolder(f),
+                        child: ChoiceChip(
+                          label: Text(f.name),
+                          selected: _fid == f.fid,
+                          onSelected: (_) {
+                            setState(() => _fid = f.fid);
+                            _load();
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -432,6 +444,9 @@ class _FavoritesPageState extends State<FavoritesPage> {
 }
 
 /// 浏览历史页（对齐 qt HistoryView / GetHistoryReq2）。
+///
+/// v0.1.5：云端 watch_list 无内容时（未登录 / 服务端无记录）自动回退
+/// 展示本地浏览记录（详情页每次打开时本地记录，最多 60 条）。
 class HistoryPage extends StatefulWidget {
   const HistoryPage({super.key});
 
@@ -448,6 +463,9 @@ class _HistoryPageState extends State<HistoryPage> {
   bool _loadingMore = false;
   bool _noMore = false;
   String _error = '';
+
+  /// 当前展示的是本地浏览记录（云端无内容时的回退）。
+  bool _localMode = false;
 
   @override
   void initState() {
@@ -475,16 +493,47 @@ class _HistoryPageState extends State<HistoryPage> {
     try {
       final list = await _api.getWatchList(1);
       if (!mounted) return;
+      if (list.isEmpty) {
+        // 云端无内容：回退本地浏览记录。
+        final local = await _loadLocal();
+        if (!mounted) return;
+        setState(() {
+          _items
+            ..clear()
+            ..addAll(local);
+          _localMode = true;
+          _page = 1;
+          _noMore = true;
+          _loading = false;
+        });
+        return;
+      }
       setState(() {
         _items
           ..clear()
           ..addAll(list);
+        _localMode = false;
         _page = 1;
         _noMore = list.isEmpty;
         _loading = false;
       });
     } catch (e) {
+      // 云端请求失败（含未登录 401）：同样回退本地记录。
+      final local = await _loadLocal();
       if (!mounted) return;
+      if (local.isNotEmpty) {
+        setState(() {
+          _items
+            ..clear()
+            ..addAll(local);
+          _localMode = true;
+          _page = 1;
+          _noMore = true;
+          _loading = false;
+          _error = '';
+        });
+        return;
+      }
       setState(() {
         _error = e.toString();
         _loading = false;
@@ -492,8 +541,21 @@ class _HistoryPageState extends State<HistoryPage> {
     }
   }
 
+  /// 读取本地浏览记录（详情页打开时写入）。
+  Future<List<SearchAlbum>> _loadLocal() async {
+    try {
+      final raw = await LocalStore.instance.getLocalViewHistory();
+      return raw
+          .map(SearchAlbum.fromMap)
+          .where((SearchAlbum a) => a.id.isNotEmpty && a.id != '0')
+          .toList();
+    } catch (_) {
+      return <SearchAlbum>[];
+    }
+  }
+
   Future<void> _loadMore() async {
-    if (_loadingMore || _noMore || _loading) return;
+    if (_loadingMore || _noMore || _loading || _localMode) return;
     _loadingMore = true;
     try {
       final list = await _api.getWatchList(_page + 1);
@@ -511,6 +573,7 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('浏览历史')),
       body: _loading
@@ -519,26 +582,46 @@ class _HistoryPageState extends State<HistoryPage> {
               ? ErrorView(message: _error, onRetry: _load)
               : _items.isEmpty
                   ? const EmptyView(message: '暂无浏览记录')
-                  : GridView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.all(16),
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                        maxCrossAxisExtent: 160,
-                        mainAxisSpacing: 16,
-                        crossAxisSpacing: 12,
-                        childAspectRatio: 0.55,
-                      ),
-                      itemCount: _items.length,
-                      itemBuilder: (_, i) {
-                        final a = _items[i];
-                        return AlbumCard(
-                          album: a,
-                          onTap: () => Navigator.pushNamed(
-                              context, '/album',
-                              arguments: a),
-                        );
-                      },
+                  : Column(
+                      children: <Widget>[
+                        if (_localMode)
+                          Container(
+                            width: double.infinity,
+                            color: cs.primary.withValues(alpha: 0.08),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 6),
+                            child: Text(
+                              '云端无浏览记录，以下为本机浏览记录',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: cs.primary,
+                              ),
+                            ),
+                          ),
+                        Expanded(
+                          child: GridView.builder(
+                            controller: _scroll,
+                            padding: const EdgeInsets.all(16),
+                            gridDelegate:
+                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 160,
+                              mainAxisSpacing: 16,
+                              crossAxisSpacing: 12,
+                              childAspectRatio: 0.55,
+                            ),
+                            itemCount: _items.length,
+                            itemBuilder: (_, i) {
+                              final a = _items[i];
+                              return AlbumCard(
+                                album: a,
+                                onTap: () => Navigator.pushNamed(
+                                    context, '/album',
+                                    arguments: a),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                     ),
     );
   }

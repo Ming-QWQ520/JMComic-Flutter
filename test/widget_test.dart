@@ -82,7 +82,7 @@ void main() {
 
   group('SearchPage 落地页', () {
     testWidgets('不触发搜索时仅展示轻量内容', (WidgetTester tester) async {
-      // 禁用热门标签自动拉取：测试 FakeAsync 环境中真实 IO 无法完成，
+      // 禁用热门搜索自动拉取：测试 FakeAsync 环境中真实 IO 无法完成，
       // 会留下悬挂请求与 pending Timer 导致测试不稳定。
       SearchPage.hotTagsFetchEnabled = false;
       addTearDown(() => SearchPage.hotTagsFetchEnabled = true);
@@ -95,10 +95,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      // 精简后的落地页：热门标签（服务器）+ 热门搜索 + 搜索历史 + 提示。
-      expect(find.text('热门搜索'), findsOneWidget);
-      expect(find.textContaining('提示：'), findsOneWidget);
-      // 输入纯数字时不展示旧版"编号直达卡片"，提交后直接跳详情。
+      // v0.1.5 精简落地页：热门搜索标签来自服务器接口（已禁用拉取
+      // 时隐藏该区），搜索历史为列表样式（无历史时仅显示提示文案）。
+      expect(find.text('热门搜索'), findsNothing);
+      expect(find.textContaining('输入名称 / 作者 / 标签搜索'), findsOneWidget);
       expect(find.text('输入漫画编号可直达详情页'), findsNothing);
     });
   });

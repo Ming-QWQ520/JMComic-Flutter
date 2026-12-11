@@ -121,4 +121,37 @@ class LocalStore {
     await setString(_kSearchHistory, json.encode(list));
     return list;
   }
+
+  // ---------- 本地浏览历史（云端 watch_list 为空时的兜底展示） ----------
+
+  static const String _kViewHistory = 'local_view_history';
+
+  /// 读取本地浏览历史（最新在前）。
+  Future<List<Map<String, dynamic>>> getLocalViewHistory() async {
+    final s = await getString(_kViewHistory);
+    if (s.isEmpty) return <Map<String, dynamic>>[];
+    try {
+      final v = json.decode(s);
+      if (v is List) {
+        return v.whereType<Map<String, dynamic>>().toList();
+      }
+    } catch (_) {}
+    return <Map<String, dynamic>>[];
+  }
+
+  /// 记录一次浏览（按 id 去重、最新在前、最多 60 条）。
+  ///
+  /// [entry] 至少包含 id；建议含 name/author/image 以便历史页展示。
+  Future<void> pushLocalViewHistory(Map<String, dynamic> entry) async {
+    final id = entry['id']?.toString() ?? '';
+    if (id.isEmpty) return;
+    final list = await getLocalViewHistory()
+      ..removeWhere((Map<String, dynamic> e) =>
+          (e['id'] ?? '').toString() == id)
+      ..insert(0, entry);
+    final trimmed = list.length > 60 ? list.sublist(0, 60) : list;
+    await setString(_kViewHistory, json.encode(trimmed));
+  }
+
+  Future<void> clearLocalViewHistory() => remove(_kViewHistory);
 }

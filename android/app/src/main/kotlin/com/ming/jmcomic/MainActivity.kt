@@ -56,6 +56,10 @@ class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
     private var storageChannel: MethodChannel? = null
 
+    /// 原生图片预加载通道（v0.1.5：下载/解码/乱序重拼全部在 Kotlin
+    /// 后台线程池完成，阅读器预取零 Dart isolate 开销）。
+    private var preloadChannel: MethodChannel? = null
+
     /// native → Flutter 通道引用：jm_action（快捷菜单跳转）/ isAtRoot
     /// （双击退出）必须发到 "com.ming.jmcomic/widget"（Flutter 端
     /// WidgetBridge 在此通道上监听）。此前误用 volume 通道导致无响应。
@@ -131,6 +135,12 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
         }
+        // 图片预加载通道：jm/preload（preload / fetch / clear）。
+        preloadChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.ming.jmcomic/preload"
+        ).also { ImagePreloader.register(it) }
+
         // Widget bridge channel：native → Flutter 的 jm_action
         // （长按图标快捷菜单）与 isAtRoot（双击退出判断）通道，
         // Flutter 端 WidgetBridge 在此监听。
@@ -683,6 +693,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         channel = null
         storageChannel = null
+        preloadChannel = null
         widgetChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
     }

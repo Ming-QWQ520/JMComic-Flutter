@@ -8,6 +8,7 @@ import '../../core/protocol/models.dart';
 import '../../core/utils/format.dart';
 import '../../services/download_manager.dart';
 import '../../services/image_store.dart';
+import '../../services/local_store.dart';
 import '../../services/storage_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/entrance.dart';
@@ -97,6 +98,17 @@ class _AlbumDetailPageState extends State<AlbumDetailPage>
         _album = a;
         _loading = false;
       });
+      // 本地浏览记录（云端 watch_list 无内容时的回退数据源）。
+      LocalStore.instance.pushLocalViewHistory(<String, dynamic>{
+        'id': a.id,
+        'name': a.name,
+        'author': a.author,
+        // CoverImage 对空 image 自动回退 coverUrl(id, update_at)。
+        'image': '',
+        'update_at': a.updateAt,
+      });
+      // 查询追蹤状态（静默）。
+      _loadTrackState();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -180,6 +192,54 @@ class _AlbumDetailPageState extends State<AlbumDetailPage>
     }
   }
 
+  /// 是否已追蹤连载更新（album_sertracking，v0.1.5 接入真实 API）。
+  bool _tracked = false;
+
+  /// 查询追蹤状态（GET album_sertracking {id}，静默失败）。
+  Future<void> _loadTrackState() async {
+    if (_album == null) return;
+    try {
+      final data = await _api.getAlbumSertrack(_album!.id.toString());
+      if (!mounted) return;
+      // 宽松解析：{status}/{track}/{is_track}/{data:{...}}
+      bool v = false;
+      if (data is Map) {
+        final inner = data['data'] is Map ? data['data'] as Map : data;
+        final raw = inner['track'] ??
+            inner['is_track'] ??
+            inner['status'] ??
+            inner['scramble'] ??
+            '';
+        v = raw == true || raw == 1 || raw.toString() == 'ok' ||
+            raw.toString() == 'true' || raw.toString() == '1';
+      }
+      setState(() => _tracked = v);
+    } catch (_) {}
+  }
+
+  /// 切换追蹤（POST album_sertracking {id}，官方
+  /// postNotificationsSertrack 同款）。
+  Future<void> _toggleTrack() async {
+    final a = _album;
+    if (a == null) return;
+    final app = context.read<AppState>();
+    if (!app.isLogged) {
+      _needLogin();
+      return;
+    }
+    try {
+      await _api.setAlbumSertrack(a.id.toString());
+      if (!mounted) return;
+      setState(() => _tracked = !_tracked);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_tracked ? '已开启连载追蹤' : '已取消追蹤')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('操作失败: $e')));
+    }
+  }
+
   /// 下载入口：单章漫画直接整本入队；多章漫画弹出章节多选。
   Future<void> _startDownload() async {
     final a = _album;
@@ -210,6 +270,11 @@ class _AlbumDetailPageState extends State<AlbumDetailPage>
             albumName: a.name,
             epsId: eps.id,
             epsName: eps.displayTitle,
+            // 章节序号：多章节下载按 [1]、[2] 子文件夹保存。
+            epsSort: eps.sort,
+            // 显式声明按章节入队：多章漫画第 1 章（epsId == 漫画 ID）
+            // 也必须进 [1] 子文件夹，不能按平铺存储。
+            isSeriesChapter: true,
           );
         }
       }
@@ -439,29 +504,63 @@ class _AlbumDetailPageState extends State<AlbumDetailPage>
                 height: _headerHeight(context),
                 onBack: () => Navigator.maybePop(context),
                 onShare: _share,
-                onBuy: _buyWithCoin,
               ),
-              // 通栏橙色「开始阅读」（对齐截图：全宽无圆角）
-              Material(
-                color: cs.primary,
-                child: InkWell(
-                  onTap: () => _openReader(
-                    chapterId: a.series.isEmpty ? '' : a.series.first.id,
-                  ),
-                  child: Container(
-                    height: 48,
-                    alignment: Alignment.center,
-                    child: Text(
-                      a.series.isEmpty ? '开始阅读' : '开始阅读（第1话）',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 2,
+              // 阅读操作栏（v0.1.5 按键位置优化）：通栏「开始阅读」+
+              // 右侧独立「购买」按钮——购买从顶部悬浮圆钮下移到阅读栏，
+              // 位置更显眼且不再遮挡封面；顶部只保留返回与分享。
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Material(
+                      color: cs.primary,
+                      child: InkWell(
+                        onTap: () => _openReader(
+                          chapterId: a.series.isEmpty ? '' : a.series.first.id,
+                        ),
+                        child: Container(
+                          height: 48,
+                          alignment: Alignment.center,
+                          child: Text(
+                            a.series.isEmpty ? '开始阅读' : '开始阅读（第1话）',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 2,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                  SizedBox(
+                    height: 48,
+                    child: Material(
+                      color: cs.surfaceContainerHighest,
+                      child: InkWell(
+                        onTap: _buyWithCoin,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Row(
+                            children: <Widget>[
+                              Icon(Icons.monetization_on_outlined,
+                                  size: 20, color: cs.primary),
+                              const SizedBox(width: 6),
+                              Text(
+                                '购买',
+                                style: TextStyle(
+                                  color: cs.primary,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -493,6 +592,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage>
                 onOpenComments: () => _tabCtrl.animateTo(2),
                 onCopyId: _copyAlbumId,
                 onTagHelp: _showTagHelp,
+                tracked: _tracked,
+                onToggleTrack: _toggleTrack,
                 onOpenWork: (String id) => Navigator.pushReplacementNamed(
                     context, '/album',
                     arguments: id),
@@ -572,7 +673,6 @@ class _HeaderHero extends StatelessWidget {
     required this.height,
     required this.onBack,
     required this.onShare,
-    required this.onBuy,
   });
 
   final String coverUrl;
@@ -582,7 +682,6 @@ class _HeaderHero extends StatelessWidget {
   final double height;
   final VoidCallback onBack;
   final VoidCallback onShare;
-  final VoidCallback onBuy;
 
   @override
   Widget build(BuildContext context) {
@@ -625,7 +724,8 @@ class _HeaderHero extends StatelessWidget {
             ),
           ),
         ),
-        // 悬浮按钮：返回 / J币购买 / 分享
+        // 悬浮按钮（v0.1.5 位置优化）：返回（左）与分享（右）；
+        // 购买下移到阅读操作栏，不再放在顶部悬浮圆钮里。
         SafeArea(
           bottom: false,
           child: Padding(
@@ -634,15 +734,7 @@ class _HeaderHero extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
                 _CircleButton(icon: Icons.arrow_back_rounded, onTap: onBack),
-                Row(
-                  children: <Widget>[
-                    _CircleButton(
-                        icon: Icons.monetization_on_outlined, onTap: onBuy),
-                    const SizedBox(width: 8),
-                    _CircleButton(
-                        icon: Icons.share_outlined, onTap: onShare),
-                  ],
-                ),
+                _CircleButton(icon: Icons.share_outlined, onTap: onShare),
               ],
             ),
           ),
@@ -730,6 +822,8 @@ class _IntroTab extends StatelessWidget {
     required this.onOpenComments,
     required this.onCopyId,
     required this.onTagHelp,
+    required this.tracked,
+    required this.onToggleTrack,
     required this.onOpenWork,
   });
 
@@ -741,6 +835,10 @@ class _IntroTab extends StatelessWidget {
   final VoidCallback onOpenComments;
   final VoidCallback onCopyId;
   final VoidCallback onTagHelp;
+
+  /// 是否已追蹤（连载更新通知，album_sertracking）。
+  final bool tracked;
+  final VoidCallback onToggleTrack;
   final void Function(String id) onOpenWork;
 
   @override
@@ -804,11 +902,13 @@ class _IntroTab extends StatelessWidget {
                       onTap: onDownload,
                     ),
                     _IconAction(
-                      icon: Icons.notifications_none_rounded,
-                      label: '连载通知',
-                      onTap: () => ScaffoldMessenger.of(context)
-                          .showSnackBar(const SnackBar(
-                              content: Text('连载通知请在网页端设置'))),
+                      icon: tracked
+                          ? Icons.notifications_active_rounded
+                          : Icons.notifications_none_rounded,
+                      iconColor:
+                          tracked ? cs.primary : cs.onSurfaceVariant,
+                      label: tracked ? '已追蹤' : '追蹤',
+                      onTap: onToggleTrack,
                     ),
                   ],
                 ),

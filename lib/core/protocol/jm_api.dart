@@ -439,7 +439,13 @@ class JmApi {
     return CommentData.fromMap(Map<String, dynamic>.from(r.data ?? {}));
   }
 
-  /// 发送评论。POST comment （对齐 SendCommentReq2）。
+  /// 发送评论。POST comment （对齐官方 2.1.15 forumSend thunk）。
+  ///
+  /// 服务端即使业务失败（内容过短 / 防刷 / 未登录态过期）也返回
+  /// HTTP 200 + 信封 code=200，真实结果在 data 字段：
+  /// `{"status":"ok"|"fail","msg":"..."}`。
+  /// 返回解析后的 data；调用方必须检查 data 的 status 字段判定成败，
+  /// 不能只看是否抛异常（否则失败被误报为成功）。
   ///
   /// [cid] 非空时为回复该评论。
   Future<dynamic> sendComment(
@@ -750,41 +756,44 @@ class JmApi {
       })
       .then((r) => r.data);
 
-  // ---------------- 通知 ----------------
+  // ---------------- 通知（三个真实且独立的官方 API + 追踪开关） ----------------
 
-  /// 通知列表。GET notifications?type=&sub_type=&page= （官方
-  /// API_NOTIFICATIONS；type: all/album/comment...）。
+  /// ① 通知列表。POST notifications （官方 API_NOTIFICATIONS，
+  /// 对齐官方 postNotificationsList thunk：fetchPost + type/page 参数）。
   Future<dynamic> getNotifications({
     String type = '',
     String subType = '',
     int page = 1,
   }) => _c
-      .get('notifications', <String, dynamic>{
+      .postForm('notifications', <String, dynamic>{
         'page': page,
         if (type.isNotEmpty) 'type': type,
         if (subType.isNotEmpty) 'sub_type': subType,
-      }, false)
+      })
       .then((r) => r.data);
 
-  /// 未读通知数量。GET notifications/unreadCount （官方
-  /// API_NOTIFICATIONS_UNREAD）。
+  /// ② 未读通知数量。GET notifications/unreadCount （官方
+  /// API_NOTIFICATIONS_UNREAD，独立端点，无参数）。
   Future<dynamic> getNotificationsUnread() => _c
       .get('notifications/unreadCount', <String, dynamic>{}, false)
       .then((r) => r.data);
 
-  /// 串联（连载）追蹤設定。POST album_sertracking （官方
-  /// API_NOTIFICATIONS_SERTRACK）。
-  Future<dynamic> serTrackAlbum(String aid, String type) => _c
-      .postForm('album_sertracking', <String, dynamic>{
-        'aid': aid,
-        'type': type,
-      })
+  /// ③ 订阅追踪列表。POST album_tracking {page} （官方
+  /// API_NOTIFICATIONS_TRACK_LIST，独立端点：已追蹤的连载列表）。
+  Future<dynamic> getTrackedAlbums({int page = 1}) => _c
+      .postForm('album_tracking', <String, dynamic>{'page': page})
       .then((r) => r.data);
 
-  /// 追蹤列表。GET album_tracking?page= （官方
-  /// API_NOTIFICATIONS_TRACK_LIST）。
-  Future<dynamic> getTrackedAlbums({int page = 1}) => _c
-      .get('album_tracking', <String, dynamic>{'page': page}, false)
+  /// 查询某漫画的追蹤状态。GET album_sertracking {id}（官方
+  /// API_NOTIFICATIONS_SERTRACK，独立端点）。
+  Future<dynamic> getAlbumSertrack(String aid) => _c
+      .get('album_sertracking', <String, dynamic>{'id': aid}, false)
+      .then((r) => r.data);
+
+  /// 设置/取消追蹤。POST album_sertracking {id}（官方
+  /// postNotificationsSertrack thunk：同一端点 POST 写入）。
+  Future<dynamic> setAlbumSertrack(String aid) => _c
+      .postForm('album_sertracking', <String, dynamic>{'id': aid})
       .then((r) => r.data);
 
   // ---------------- 標籤收藏 ----------------

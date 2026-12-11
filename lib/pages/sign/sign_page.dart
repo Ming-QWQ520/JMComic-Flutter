@@ -40,6 +40,18 @@ class _SignPageState extends State<SignPage> {
     _load();
   }
 
+  /// 从签到响应中提取提示文案（服务端即使业务失败也返回 200，
+  /// 结果在 data 字段，与评论/购买接口同款判定）。
+  String _signMsg(dynamic data) {
+    if (data is Map) {
+      final msg = data['msg']?.toString() ?? '';
+      final status = data['status']?.toString() ?? 'ok';
+      if (msg.isNotEmpty) return msg;
+      if (status != 'ok') return '签到失败（$status），请稍后重试';
+    }
+    return '签到成功';
+  }
+
   Future<void> _load() async {
     final app = context.read<AppState>();
     if (!app.isLogged) {
@@ -94,10 +106,15 @@ class _SignPageState extends State<SignPage> {
     final app = context.read<AppState>();
     setState(() => _signing = true);
     try {
-      await _api.signDaily(app.user!.id, '$_dailyId');
+      final data = await _api.signDaily(app.user!.id, '$_dailyId');
+      if (!mounted) return;
+      // v0.1.5 修复：签到后立即刷新用户数据（J币/经验即时更新），
+      // 此前仅重载签到日历，用户资料要等下次进入才更新。
+      final msg = _signMsg(data);
+      await app.refreshUser();
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('签到成功')));
+          .showSnackBar(SnackBar(content: Text(msg)));
       await _load();
     } catch (e) {
       if (!mounted) return;

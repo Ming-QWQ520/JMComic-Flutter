@@ -366,10 +366,16 @@ class SearchData {
   SearchData.fromMap(Map<String, dynamic> m)
       : searchQuery = _s(m['search_query']),
         total = _s(m['total']),
+        // 官方 2.1.15：搜索编号时服务端在响应中返回 redirect_aid，
+        // 客户端直接跳转对应漫画详情（search thunk 的 redirect 分支）。
+        redirectAid = _s(m['redirect_aid']),
         content = SearchAlbum.listFrom(m['content']);
 
   final String searchQuery;
   final String total;
+
+  /// 非空时表示该搜索命中了漫画编号，直接跳转该漫画。
+  final String redirectAid;
   final List<SearchAlbum> content;
 }
 

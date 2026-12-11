@@ -20,6 +20,7 @@ class AlbumGrid extends StatefulWidget {
     this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 16),
     this.usePrimaryScroll = false,
     this.enableRefresh = true,
+    this.initialItems = const <SearchAlbum>[],
   });
 
   /// 返回 null 表示失败；空数组表示没有更多。
@@ -31,6 +32,10 @@ class AlbumGrid extends StatefulWidget {
 
   /// 是否启用内部下拉刷新（NestedScrollView 内应关闭）。
   final bool enableRefresh;
+
+  /// 首屏预加载结果（搜索页 redirect_aid 判定流程已拉取过第 1 页时
+  /// 注入，网格直接展示并从第 2 页续拉，避免重复请求）。
+  final List<SearchAlbum> initialItems;
 
   @override
   State<AlbumGrid> createState() => AlbumGridState();
@@ -57,6 +62,13 @@ class AlbumGridState extends State<AlbumGrid> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialItems.isNotEmpty) {
+      _items.addAll(widget.initialItems);
+      _seenIds.addAll(_items.map((SearchAlbum e) => e.id));
+      // 已注入第 1 页数据：后续从第 2 页续拉。
+      _page = 2;
+      _noMore = _items.isEmpty;
+    }
     if (!widget.usePrimaryScroll) {
       _scroll = ScrollController()..addListener(_onScroll);
     }

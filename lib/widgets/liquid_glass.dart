@@ -315,8 +315,13 @@ class _GlassCapsule extends StatelessWidget {
   }
 }
 
-/// 胶囊内容：均分目的地 + 选中透镜滑块。
-class _DockContent extends StatelessWidget {
+/// 胶囊内容：均分目的地 + 选中透镜滑块（支持拖动切换，对齐 hobo
+/// NavigationDock 的可拖透镜交互）。
+///
+/// - 点击任一目的地：直接切换；
+/// - 按住左右拖动：透镜实时跟手，滑过每个目的地时触觉反馈；
+/// - 松手：吸附到最近的目的地并切换（与点击同一条 onSelected 链路）。
+class _DockContent extends StatefulWidget {
   const _DockContent({
     required this.destinations,
     required this.selectedIndex,
@@ -330,54 +335,109 @@ class _DockContent extends StatelessWidget {
   final ValueChanged<int> onTap;
 
   @override
+  State<_DockContent> createState() => _DockContentState();
+}
+
+class _DockContentState extends State<_DockContent> {
+  /// 拖动中的透镜位置（0..count-1 的连续值）；null = 未在拖动。
+  double? _dragPos;
+
+  /// 拖动中已经触发过触觉反馈的目的地（避免重复震动）。
+  int _lastHapticIndex = -1;
+
+  void _onDragUpdate(DragUpdateDetails d, double w, int count) {
+    final pos = ((_dragPos ?? widget.selectedIndex.toDouble()) +
+            d.delta.dx / w * count)
+        .clamp(0.0, count - 1.0);
+    setState(() => _dragPos = pos);
+    // 滑入新目的地区间时轻触觉反馈（对齐 hobo 透镜拖动体验）。
+    final idx = (pos + 0.5).floor().clamp(0, count - 1);
+    if (idx != _lastHapticIndex) {
+      _lastHapticIndex = idx;
+      HapticFeedback.selectionClick();
+    }
+  }
+
+  void _onDragEnd(DragEndDetails _, int count) {
+    final pos = _dragPos;
+    setState(() {
+      _dragPos = null;
+      _lastHapticIndex = -1;
+    });
+    if (pos == null) return;
+    final idx = (pos + 0.5).floor().clamp(0, count - 1);
+    widget.onTap(idx);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final count = destinations.length;
+    final count = widget.destinations.length;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final w = constraints.maxWidth;
         final pitch = w / count;
         // 透镜：选中项背后的小胶囊（hobo lens 的等宽简化版）。
         final lensW = (pitch - 10).clamp(56.0, 96.0);
-        final lensLeft = selectedIndex * pitch + (pitch - lensW) / 2;
+        // 拖动中透镜实时跟手；松手后回落到吸附的选中项（弹簧动画）。
+        final double lensCenter =
+            _dragPos ?? widget.selectedIndex.toDouble();
+        final lensLeft = lensCenter * pitch + (pitch - lensW) / 2;
         final Color lensColor = dark
-            ? Colors.white.withValues(alpha: 0.12 + 0.10 * style.rimStrength)
-            : cs.primary.withValues(alpha: 0.14 + 0.08 * style.rimStrength);
-        return Stack(
-          children: <Widget>[
-            // 选中透镜：滑移动画（easeOutBack 轻微过冲 ≈ 弹簧仿真）。
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 420),
-              curve: Curves.easeOutBack,
-              left: lensLeft,
-              top: 6,
-              bottom: 6,
-              width: lensW,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: lensColor,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: dark
-                        ? Colors.white.withValues(alpha: 0.10)
-                        : Colors.white.withValues(alpha: 0.5),
-                    width: 1,
+            ? Colors.white.withValues(alpha: 0.12 + 0.10 * widget.style.rimStrength)
+            : cs.primary.withValues(alpha: 0.14 + 0.08 * widget.style.rimStrength);
+        // 拖动中：跟随手指的目的地高亮（透镜所压住的那个）。
+        final int activeIndex = _dragPos == null
+            ? widget.selectedIndex
+            : (lensCenter + 0.5).floor().clamp(0, count - 1);
+        return GestureDetector(
+          // 拖动切换：横滑移动透镜，松手吸附最近目的地。
+          behavior: HitTestBehavior.deferToChild,
+          onHorizontalDragUpdate: (DragUpdateDetails d) =>
+              _onDragUpdate(d, w, count),
+          onHorizontalDragEnd: (DragEndDetails d) => _onDragEnd(d, count),
+          onHorizontalDragCancel: () => setState(() {
+            _dragPos = null;
+            _lastHapticIndex = -1;
+          }),
+          child: Stack(
+            children: <Widget>[
+              // 选中透镜：滑移动画（easeOutBack 轻微过冲 ≈ 弹簧仿真）。
+              AnimatedPositioned(
+                duration: _dragPos == null
+                    ? const Duration(milliseconds: 420)
+                    : Duration.zero,
+                curve: Curves.easeOutBack,
+                left: lensLeft,
+                top: 6,
+                bottom: 6,
+                width: lensW,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: lensColor,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: dark
+                          ? Colors.white.withValues(alpha: 0.10)
+                          : Colors.white.withValues(alpha: 0.5),
+                      width: 1,
+                    ),
                   ),
                 ),
               ),
-            ),
-            Row(
-              children: <Widget>[
-                for (var i = 0; i < count; i++)
-                  Expanded(child: _DockItem(
-                    destination: destinations[i],
-                    selected: i == selectedIndex,
-                    onTap: () => onTap(i),
-                  )),
-              ],
-            ),
-          ],
+              Row(
+                children: <Widget>[
+                  for (var i = 0; i < count; i++)
+                    Expanded(child: _DockItem(
+                      destination: widget.destinations[i],
+                      selected: i == activeIndex,
+                      onTap: () => widget.onTap(i),
+                    )),
+                ],
+              ),
+            ],
+          ),
         );
       },
     );

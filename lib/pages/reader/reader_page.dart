@@ -9,6 +9,7 @@ import '../../core/protocol/jm_api.dart';
 import '../../core/protocol/jm_domain.dart';
 import '../../core/protocol/models.dart';
 import '../../core/utils/scramble.dart';
+import '../../services/preload_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/zoomable.dart';
 
@@ -79,6 +80,10 @@ class _ReaderPageState extends State<ReaderPage> {
   ReadDirection _lastDirection = ReadDirection.vertical;
   Timer? _hideBarTimer;
 
+  /// 乱序判定 ID（章节 ID）与阈值：原生预加载与 Dart 兑底共用。
+  int _descrambleId = 0;
+  int _scrambleId = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -103,6 +108,8 @@ class _ReaderPageState extends State<ReaderPage> {
     _listCtrl.dispose();
     _focus.dispose();
     _channel.setMethodCallHandler(null);
+    // 退出阅读器：清空原生预加载缓存释放内存。
+    PreloadService.clear();
     // 离开阅读器：关闭常亮与音量键拦截
     _channel
         .invokeMethod('keepScreenOn', <String, dynamic>{'enabled': false})
@@ -166,10 +173,18 @@ class _ReaderPageState extends State<ReaderPage> {
       }
       if (sid == 0) sid = int.tryParse(read.scrambleId) ?? 0;
       if (!mounted) return;
-      final aid = int.tryParse(_albumId) ?? 0;
+      // v0.1.5 关键修复（图片割裂的根因）：乱序判定与切片数计算用的
+      // ID 必须是 comic_read 的请求 ID（章节 ID），而不是漫画 ID——
+      // 官方 2.1.15 阅读器对每页执行 descramble(img, readList.id,
+      // readList.scramble_id, filename)。多章节漫画两者不同：旧实现
+      // 用 _albumId 算出的切片数错误，页面出现横向割裂；单章节漫画
+      // （章节 ID == 漫画 ID）不受影响，因此该缺陷只在多章节作品出现。
+      final descrambleId = int.tryParse(_chapterId) ?? 0;
+      _descrambleId = descrambleId;
+      _scrambleId = sid;
       setState(() {
         _images = read.images;
-        _scrambled = Scramble.needScramble(aid, sid);
+        _scrambled = Scramble.needScramble(descrambleId, sid);
         _loading = false;
       });
       if (_images.isNotEmpty) {
@@ -298,24 +313,39 @@ class _ReaderPageState extends State<ReaderPage> {
     _pending.add(index);
     try {
       final url = _images[index].image;
-      final raw = await _api.downloadImage(url);
-      Uint8List bytes = Uint8List.fromList(raw);
-      final isGif = url.toLowerCase().endsWith('.gif');
-      if (_scrambled && !isGif) {
-        final name = Scramble.filenameFromUrl(url);
-        try {
-          bytes = await Scramble.descramble(bytes, _albumId, name);
-        } catch (_) {
-          // 还原失败时使用原图兜底
+      Uint8List? bytes;
+      // v0.1.5：Android 优先走原生 Kotlin 通道（下载/解码/乱序重拼/
+      // JPEG 编码全在原生后台线程池，预加载结果直接命中），失败回退
+      // Dart 下载路径。
+      bytes = await PreloadService.fetch(
+        url,
+        descrambleId: _descrambleId,
+        scrambleId: _scrambleId,
+      );
+      if (bytes == null) {
+        final raw = await _api.downloadImage(url);
+        bytes = Uint8List.fromList(raw);
+        final isGif = url.toLowerCase().endsWith('.gif');
+        if (_scrambled && !isGif) {
+          final name = Scramble.filenameFromUrl(url);
+          try {
+            // 章节ID参与切片数计算（见 _load 内说明，官方同款）。
+            bytes = await Scramble.descramble(bytes, _chapterId, name);
+          } catch (_) {
+            // 还原失败时使用原图兜底
+          }
         }
       }
-      if (!mounted) return bytes;
+      // 局部固化非空类型（避免跨 await 后的字节变量类型判定回退）。
+      final b = bytes;
+      if (b == null) return null;
+      if (!mounted) return b;
       setState(() {
-        _cache[index] = bytes;
+        _cache[index] = b;
         _trimCache();
         _failedPages.remove(index);
       });
-      return bytes;
+      return b;
     } catch (_) {
       if (mounted) {
         setState(() => _failedPages.add(index));
@@ -340,8 +370,22 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
+  /// 预加载：Android 走原生 Kotlin 线程池（下载/解码/乱序重拼全部
+  /// 在原生完成，不占用 Dart isolate），其余平台维持 Dart 实现。
   void _preload(int index) {
     final n = context.read<AppState>().preLoad;
+    final end = (index + n).clamp(0, _images.length);
+    final urls = <String>[
+      for (var i = index; i < end; i++) _images[i].image,
+    ];
+    if (PreloadService.available && urls.isNotEmpty) {
+      PreloadService.preload(
+        urls,
+        descrambleId: _descrambleId,
+        scrambleId: _scrambleId,
+      );
+      return;
+    }
     for (var i = index; i < index + n && i < _images.length; i++) {
       _loadImage(i);
     }

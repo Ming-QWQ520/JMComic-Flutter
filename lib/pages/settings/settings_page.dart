@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/constants.dart';
 import '../../core/protocol/jm_domain.dart';
 import '../../services/app_lock_service.dart';
 import '../../services/download_manager.dart';
@@ -103,41 +102,9 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
               const SettingsDivider(),
-              // 青色双方案预览（明暗由上方模式决定）。
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                child: Text('配色（青色）', style: tt.titleSmall),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: _SchemePreviewTile(
-                        title: '浅色·青',
-                        bg: SchemeColors.lightTeal.bg,
-                        surface: SchemeColors.lightTeal.surface,
-                        primary: SchemeColors.lightTeal.primary,
-                        active: state.scheme == ThemeScheme.lightTeal,
-                        onTap: () => state.setScheme(ThemeScheme.lightTeal),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _SchemePreviewTile(
-                        title: '深色·青',
-                        bg: SchemeColors.darkTeal.bg,
-                        surface: SchemeColors.darkTeal.surface,
-                        primary: SchemeColors.darkTeal.primary,
-                        active: state.scheme == ThemeScheme.darkTeal,
-                        onTap: () => state.setScheme(ThemeScheme.darkTeal),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SettingsDivider(),
               // 底栏液态玻璃入口（v0.1.4 新增，对齐 hobo）。
+              // v0.1.5：配色随主题模式自动生效（浅色/深色/跟随系统），
+              // 移除配色预览卡片。
               SettingsRow(
                 icon: Icons.auto_awesome_outlined,
                 title: '底栏液态玻璃',
@@ -159,7 +126,6 @@ class SettingsPage extends StatelessWidget {
               SettingsRow.switchRow(
                 icon: Icons.animation_rounded,
                 title: '页面转场动画',
-                subtitle: '页面推入/弹出时的滑动 + 淡入转场',
                 value: state.anim.pageTransitions,
                 onChanged: (bool v) =>
                     state.setAnimOption(pageTransitions: v),
@@ -168,7 +134,6 @@ class SettingsPage extends StatelessWidget {
               SettingsRow.switchRow(
                 icon: Icons.image_outlined,
                 title: 'Hero 封面联动',
-                subtitle: '封面从列表飞入详情页头图',
                 value: state.anim.heroEnabled,
                 onChanged: (bool v) => state.setAnimOption(hero: v),
               ),
@@ -176,7 +141,6 @@ class SettingsPage extends StatelessWidget {
               SettingsRow.switchRow(
                 icon: Icons.threed_rotation_outlined,
                 title: '3D 卡片动画',
-                subtitle: '封面卡片随触摸位置透视倾斜',
                 value: state.anim.card3d,
                 onChanged: (bool v) => state.setAnimOption(card3d: v),
               ),
@@ -265,73 +229,73 @@ class SettingsPage extends StatelessWidget {
           const SizedBox(height: 14),
           // ---------------- 线路 ----------------
           const SectionHeader(title: '线路选择'),
+          // v0.1.5：紧凑路线列表（单行：主机名 + 内联测速结果，替代
+          // 原 RadioListTile 两行式显示），测速入口移至同一行右侧。
           SettingsCard(
             children: <Widget>[
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
                 child: Text('API 线路', style: tt.titleSmall),
               ),
-              RadioGroup<int>(
+              _CompactRouteList(
+                options: _apiOptions(),
                 groupValue: state.apiIndex,
-                onChanged: (int? v) {
-                  if (v != null) state.setApiIndex(v);
-                },
-                child: Column(
-                  children: _apiOptions()
-                      .map(
-                        (MapEntry<int, String> e) => RadioListTile<int>(
-                          value: e.key,
-                          title: Text(e.value),
-                          subtitle: _speedSubtitle(
-                              context, state.speedResults, e.key),
-                          dense: true,
-                        ),
-                      )
-                      .toList(),
-                ),
+                results: state.speedResults,
+                onChanged: (int v) => state.setApiIndex(v),
               ),
               const SettingsDivider(),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                 child: Text('图片线路', style: tt.titleSmall),
               ),
-              RadioGroup<int>(
+              _CompactRouteList(
+                options: _imgOptions(),
                 groupValue: state.imgIndex,
-                onChanged: (int? v) {
-                  if (v != null) state.setImgIndex(v);
-                },
-                child: Column(
-                  children: _imgOptions()
-                      .map(
-                        (MapEntry<int, String> e) => RadioListTile<int>(
-                          value: e.key,
-                          title: Text(e.value),
-                          subtitle: _speedSubtitle(
-                              context, state.imgSpeedResults, e.key),
-                          dense: true,
-                        ),
-                      )
-                      .toList(),
-                ),
+                results: state.imgSpeedResults,
+                onChanged: (int v) => state.setImgIndex(v),
               ),
               const SettingsDivider(),
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Align(
-                  alignment: Alignment.center,
-                  child: TextButton.icon(
-                    onPressed: state.speedTesting
-                        ? null
-                        : state.testApiSpeed,
-                    icon: state.speedTesting
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.speed_rounded, size: 18),
-                    label: const Text('线路测速（API + 图片）'),
-                  ),
+                padding: const EdgeInsets.fromLTRB(16, 2, 10, 10),
+                child: Row(
+                  children: <Widget>[
+                    if (state.speedTesting) ...<Widget>[
+                      const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child:
+                            CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '测速中…',
+                        style: tt.labelMedium
+                            ?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                    ] else
+                      Expanded(
+                        child: Text(
+                          state.speedResults.isEmpty
+                              ? '可先测速再选择线路'
+                              : '已测 ${state.speedResults.length} 条线路',
+                          style: tt.labelMedium
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: state.speedTesting
+                          ? null
+                          : state.testApiSpeed,
+                      icon: const Icon(Icons.speed_rounded, size: 16),
+                      label: const Text('测速'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -344,31 +308,24 @@ class SettingsPage extends StatelessWidget {
               SettingsRow.switchRow(
                 icon: Icons.security_outlined,
                 title: '启用 DoH',
-                subtitle: '绕过 DNS 污染，网络异常时可尝试开启',
                 value: state.enableDoh,
                 onChanged: (bool v) => state.setEnableDoh(v),
               ),
               if (state.enableDoh) ...<Widget>[
                 const SettingsDivider(),
-                RadioGroup<int>(
+                _CompactRouteList(
+                  options: <MapEntry<int, String>>[
+                    for (var i = 0;
+                        i < JmDomain.dohUrlList.value.length;
+                        i++)
+                      MapEntry<int, String>(
+                        i + 1,
+                        Uri.parse(JmDomain.dohUrlList.value[i]).host,
+                      ),
+                  ],
                   groupValue: state.dohIndex + 1,
-                  onChanged: (int? v) {
-                    if (v != null) state.setDohIndex(v - 1);
-                  },
-                  child: Column(
-                    children: <Widget>[
-                      for (var i = 0;
-                          i < JmDomain.dohUrlList.value.length;
-                          i++)
-                        RadioListTile<int>(
-                          value: i + 1,
-                          title: Text(Uri.parse(
-                                  JmDomain.dohUrlList.value[i])
-                              .host),
-                          dense: true,
-                        ),
-                    ],
-                  ),
+                  results: const <String, int>{},
+                  onChanged: (int v) => state.setDohIndex(v - 1),
                 ),
               ],
             ],
@@ -392,7 +349,6 @@ class SettingsPage extends StatelessWidget {
               SettingsRow(
                 icon: Icons.folder_special_rounded,
                 title: '打开下载文件夹',
-                subtitle: '多章节漫画合并保存（不按章节分文件夹）',
                 trailing: const Icon(Icons.open_in_new_rounded, size: 18),
                 onTap: () => _openDownloadFolder(context),
               ),
@@ -400,7 +356,6 @@ class SettingsPage extends StatelessWidget {
               SettingsRow(
                 icon: Icons.sd_storage_rounded,
                 title: '存储权限',
-                subtitle: '下载到公共目录需要"所有文件访问"权限',
                 trailing: TextButton(
                   onPressed: () => _ensureStorage(context),
                   child: const Text('检查/授予'),
@@ -417,9 +372,7 @@ class SettingsPage extends StatelessWidget {
               SettingsRow(
                 icon: Icons.wallpaper_rounded,
                 title: '自定义背景',
-                subtitle: state.hasCustomBackground
-                    ? '已设置（应用于除阅读器外的所有页面）'
-                    : '未设置，使用默认主题背景',
+                subtitle: state.hasCustomBackground ? '已设置' : null,
                 trailing: const Icon(Icons.edit_outlined, size: 18),
                 onTap: () => _pickBackground(context, state),
               ),
@@ -522,9 +475,6 @@ class SettingsPage extends StatelessWidget {
                 SettingsRow.switchRow(
                   icon: Icons.lock_outline_rounded,
                   title: '应用锁',
-                  subtitle: state.appLockEnabled
-                      ? '已开启：进入应用需通过指纹/面容/锁屏密码认证'
-                      : '使用手机本地指纹、面容或锁屏密码保护应用',
                   value: state.appLockEnabled,
                   onChanged: (bool v) => _toggleAppLock(context, v),
                 ),
@@ -539,7 +489,6 @@ class SettingsPage extends StatelessWidget {
               SettingsRow(
                 icon: Icons.image_outlined,
                 title: '清理图片缓存',
-                subtitle: '封面/头像的内存与磁盘缓存',
                 trailing: const Icon(Icons.chevron_right_rounded, size: 20),
                 onTap: () => _clearImageCache(context),
               ),
@@ -547,7 +496,6 @@ class SettingsPage extends StatelessWidget {
               SettingsRow(
                 icon: Icons.cleaning_services_rounded,
                 title: '清理下载缓存',
-                subtitle: '删除全部已下载漫画（不影响收藏与自定义背景）',
                 trailing: const Icon(Icons.chevron_right_rounded, size: 20),
                 onTap: () => _clearDownloads(context),
               ),
@@ -555,7 +503,6 @@ class SettingsPage extends StatelessWidget {
               SettingsRow(
                 icon: Icons.info_outline_rounded,
                 title: '关于',
-                subtitle: '项目介绍 / 作者 / 相关链接',
                 trailing: const Icon(Icons.chevron_right_rounded, size: 20),
                 onTap: () => Navigator.push(
                   context,
@@ -579,29 +526,6 @@ class SettingsPage extends StatelessWidget {
     final frost = (state.dockFrost * 100).round();
     final refract = (state.dockRefraction * 100).round();
     return '清透玻璃 · 磨砂$frost% · 折射$refract%';
-  }
-
-  /// 线路测速结果子标题：固定宽度对齐，避免短文本"不可用 / 12 ms"
-  /// 切换时位置偏差。[results] 为 API 或图片线路的测速结果表。
-  Widget? _speedSubtitle(
-    BuildContext context,
-    Map<String, int> results,
-    int idx,
-  ) {
-    final v = results[idx.toString()];
-    if (v == null) return null;
-    final cs = Theme.of(context).colorScheme;
-    final String text = v < 0 ? '不可用' : '$v ms';
-    final Color color = v < 0 ? cs.error : Colors.green;
-    return Text(
-      text,
-      style: TextStyle(
-        fontSize: 12,
-        color: color,
-        // 使用等宽字体，避免短/长文本切换时位置漂移。
-        fontFamily: 'monospace',
-      ),
-    );
   }
 
   /// 选择并保存自定义背景图（应用于除漫画阅读器外的所有页面）。
@@ -718,7 +642,7 @@ class SettingsPage extends StatelessWidget {
           children: <Widget>[
             const Text(
                 '下载内容将保存到该目录下的 [漫画号] 子文件夹中。\n'
-                '多章节漫画的各章节图片合并保存在同一文件夹（不按章节分类），离线阅读时自动按章节顺序连续阅读。'),
+                '多章节漫画会按 [1]、[2]… 章节子文件夹保存；本地书架整本连续阅读。'),
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
@@ -1016,79 +940,100 @@ class SettingsRow extends StatelessWidget {
   }
 }
 
-/// 青色方案预览块（点击直接设定对应明暗模式）。
-class _SchemePreviewTile extends StatelessWidget {
-  const _SchemePreviewTile({
-    required this.title,
-    required this.bg,
-    required this.surface,
-    required this.primary,
-    required this.active,
-    required this.onTap,
+/// 紧凑路线列表（v0.1.5）：单行 = 圆点 + 主机名 + 内联测速结果，
+/// 替代原 RadioListTile 的两行式显示，整组高度减半。
+class _CompactRouteList extends StatelessWidget {
+  const _CompactRouteList({
+    required this.options,
+    required this.groupValue,
+    required this.results,
+    required this.onChanged,
   });
 
-  final String title;
-  final Color bg;
-  final Color surface;
-  final Color primary;
-  final bool active;
-  final VoidCallback onTap;
+  final List<MapEntry<int, String>> options;
+  final int groupValue;
+  final Map<String, int> results;
+  final ValueChanged<int> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: active ? cs.primary : cs.outlineVariant.withValues(alpha: 0.5),
-            width: active ? 1.6 : 0.8,
-          ),
-        ),
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: surface,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.black26, width: 0.5),
+    final tt = Theme.of(context).textTheme;
+    return Column(
+      children: <Widget>[
+        for (final e in options)
+          InkWell(
+            onTap: () => onChanged(e.key),
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 6.5),
+              child: Row(
+                children: <Widget>[
+                  // 自绘圆点：比 Radio 更紧凑（无内边距）。
+                  Container(
+                    width: 17,
+                    height: 17,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: e.key == groupValue
+                            ? cs.primary
+                            : cs.outlineVariant,
+                        width: 2,
+                      ),
+                    ),
+                    child: e.key == groupValue
+                        ? Center(
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: cs.primary,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          )
+                        : null,
                   ),
-                ),
-                const SizedBox(width: 6),
-                Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: primary,
-                    shape: BoxShape.circle,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      e.value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: tt.bodySmall?.copyWith(
+                        fontWeight: e.key == groupValue
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: e.key == groupValue
+                            ? cs.onSurface
+                            : cs.onSurfaceVariant,
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: active ? cs.primary : cs.onSurface,
+                  // 内联测速结果（未测速时不占位）。
+                  Builder(
+                    builder: (BuildContext c) {
+                      final v = results[e.key.toString()];
+                      if (v == null) return const SizedBox.shrink();
+                      final ok = v >= 0;
+                      return Text(
+                        ok ? '$v ms' : '不可用',
+                        style: tt.labelSmall?.copyWith(
+                          color: ok ? Colors.green : cs.error,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
   }
 }

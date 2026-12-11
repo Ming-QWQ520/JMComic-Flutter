@@ -47,6 +47,9 @@ class _AlbumCommentPageState extends State<AlbumCommentPage> {
   /// 当前回复的评论（null 则发送顶层评论）。
   CommentInfo? _replyTo;
 
+  /// 发送中（防重复提交，发送按钮置灰）。
+  bool _sending = false;
+
   @override
   void initState() {
     super.initState();
@@ -139,18 +142,35 @@ class _AlbumCommentPageState extends State<AlbumCommentPage> {
     final text = _input.text.trim();
     if (text.isEmpty) return;
     final reply = _replyTo;
+    setState(() => _sending = true);
     try {
-      await _api.sendComment(widget.albumId, text, cid: reply?.id ?? '');
+      final data = await _api.sendComment(widget.albumId, text,
+          cid: reply?.id ?? '');
       if (!mounted) return;
+      // v0.1.5 修复（评论不会百分百成功）：服务端业务失败（内容过短/
+      // 防刷/登录态过期等）时同样返回 HTTP 200，真实结果在 data 字段：
+      // {status: "ok"|"fail", msg: "..."}（对齐官方 2.1.15 forumSend 判定）。
+      // 旧实现只看是否抛异常 → 失败被误报为成功且清空输入。
+      final status = data is Map ? data['status']?.toString() : null;
+      final msg = data is Map ? data['msg']?.toString() : null;
+      if (status != null && status != 'ok') {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(msg?.isNotEmpty == true ? msg! : '评论发送失败，请稍后重试'),
+        ));
+        return; // 保留输入内容便于修改重发
+      }
       _input.clear();
       setState(() => _replyTo = null);
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('评论已发送，等待审核通过后显示')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              msg?.isNotEmpty == true ? msg! : '评论已发送，等待审核通过后显示')));
       _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('发送失败: $e')));
+    } finally {
+      if (mounted) setState(() => _sending = false);
     }
   }
 
@@ -265,7 +285,7 @@ class _AlbumCommentPageState extends State<AlbumCommentPage> {
                   ),
                   const SizedBox(width: 8),
                   IconButton.filled(
-                    onPressed: _send,
+                    onPressed: _sending ? null : _send,
                     icon: const Icon(Icons.send_rounded, size: 20),
                   ),
                 ],

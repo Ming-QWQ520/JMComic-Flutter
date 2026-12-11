@@ -1,7 +1,7 @@
 name: jmcomic
 description: "JMComic-Flutter: A comic reader app for learning purposes, based on JMcomic-API."
 publish_to: 'none'
-version: 0.1.4+6
+version: 0.1.5+7
 
 environment:
   sdk: ^3.13.0
