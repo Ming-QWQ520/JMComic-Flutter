@@ -34,6 +34,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 关键修复（Windows CI 连续 exit 127）：subosito/flutter-action 的
+      # setup.sh 解压 Flutter SDK 用 `unzip`，而 windows runner 的 Git Bash
+      # 不自带 unzip（此前构建命中 actions 缓存未暴露；缓存过期后全新
+      # 下载路径直接 command not found）。choco 装一份补齐。
+      - name: Install unzip for flutter-action
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
       - name: Set up Flutter 3.47.5
         uses: subosito/flutter-action@v2
         with:
