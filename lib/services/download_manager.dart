@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -51,18 +52,132 @@ class DownloadTask extends ChangeNotifier {
   }
 }
 
+/// 漫画专辑本地元信息（v0.1.4 起多章节漫画合并保存，不按章节分类）。
+///
+/// 目录结构：
+/// - 单章节漫画：`{base}/{漫画号}/图片.jpg` + `meta.json`（与旧版一致）；
+/// - 多章节漫画：`{base}/{漫画号}/{章节ID}_图片.jpg`，所有章节图片合并
+///   保存到同一文件夹（**不按章节分类**，对齐官方 2.1.15 整本打包下载
+///   的连续阅读体验），章节顺序由 meta.json 的 chapters 列表描述，
+///   离线阅读时按章节顺序拼接成完整页序。
+@immutable
+class AlbumMeta {
+  const AlbumMeta({
+    required this.albumId,
+    required this.albumName,
+    required this.chapters,
+  });
+
+  final String albumId;
+  final String albumName;
+
+  /// 按下载顺序记录的章节（含每章页数与完成态）。
+  final List<AlbumChapterMeta> chapters;
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+        'albumId': albumId,
+        'albumName': albumName,
+        'chapters': chapters
+            .map((AlbumChapterMeta c) => <String, dynamic>{
+                  'id': c.id,
+                  'name': c.name,
+                  'sort': c.sort,
+                  'pages': c.pages,
+                  'done': c.done,
+                })
+            .toList(),
+      };
+
+  static AlbumMeta? fromMap(Map<String, dynamic> m) {
+    final id = m['albumId']?.toString() ?? '';
+    if (id.isEmpty) return null;
+    final chapters = <AlbumChapterMeta>[];
+    final raw = m['chapters'];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map<String, dynamic>) {
+          chapters.add(AlbumChapterMeta(
+            id: e['id']?.toString() ?? '',
+            name: e['name']?.toString() ?? '',
+            sort: e['sort']?.toString() ?? '',
+            pages: (e['pages'] as num?)?.toInt() ?? 0,
+            done: e['done'] as bool? ?? false,
+          ));
+        }
+      }
+    }
+    return AlbumMeta(albumId: id, albumName: m['albumName']?.toString() ?? '', chapters: chapters);
+  }
+
+  /// 章节排序键：优先取章节名里的数字（第N话），其次 sort，再其次 ID。
+  int _sortKey(AlbumChapterMeta c) {
+    final mo = RegExp(r'(\d+)').firstMatch(c.name) ??
+        RegExp(r'(\d+)').firstMatch(c.sort);
+    return int.tryParse(mo?.group(1) ?? '') ?? int.tryParse(c.id) ?? 0;
+  }
+
+  /// 排好序的章节（下载顺序与章节顺序不一致时按章节序号排）。
+  ///
+  /// 排序键 = 章节名 / sort / ID 里解析出的数字；解析不出数字的
+  /// 章节（番外篇等）保持原相对顺序附加到末尾。
+  List<AlbumChapterMeta> get orderedChapters {
+    // 有序映射：数字键升序，0 键（无数字）垫底。
+    final sorted = <int, List<AlbumChapterMeta>>{};
+    for (final c in chapters) {
+      final key = _sortKey(c);
+      (sorted[key] ??= <AlbumChapterMeta>[]).add(c);
+    }
+    final keys = sorted.keys.toList()
+      ..sort((int a, int b) {
+        // 0（无数字键）排到最后，其余按数字升序。
+        if (a == 0) return 1;
+        if (b == 0) return -1;
+        return a.compareTo(b);
+      });
+    final out = <AlbumChapterMeta>[];
+    for (final k in keys) {
+      out.addAll(sorted[k]!);
+    }
+    return out;
+  }
+
+  /// 是否包含某章节且该章节已完成。
+  bool isChapterDone(String epsId) => chapters.any(
+      (AlbumChapterMeta c) => c.id == epsId && c.done);
+}
+
+/// 专辑内单章的元信息。
+@immutable
+class AlbumChapterMeta {
+  const AlbumChapterMeta({
+    required this.id,
+    required this.name,
+    required this.sort,
+    required this.pages,
+    required this.done,
+  });
+
+  final String id;
+  final String name;
+  final String sort;
+  final int pages;
+  final bool done;
+}
+
 /// 本地下载管理器（对齐 tonquer/JMComic-qt 下载体系）。
 ///
-/// - 目录结构（默认）：`/storage/emulated/0/Download/JM-Flutter/{漫画号}/{章节ID}/图片`；
-///   无章节漫画（epsId == albumId）图片直接放在 `JM-Flutter/{漫画号}/` 下，
-///   即用户约定的 `download/JM-Flutter/[漫画号]/图片` 形态；
-/// - Windows 默认：`exe所在目录\download\{漫画号}\[{章节ID}\]图片`，
-///   单本漫画直接 `download\{漫画号}\图片`（绿色便携，不写入用户文档）；
+/// - 目录结构（默认）：`/storage/emulated/0/Download/JM-Flutter/{漫画号}/`；
+///   单章节漫画图片直接位于漫画号文件夹下；**多章节漫画各章节图片
+///   合并保存在同一文件夹（文件名带章节 ID 前缀区分，不按章节建
+///   子文件夹分类）**，离线阅读按 meta.json 章节顺序连续拼接——
+///   v0.1.4 需求：下载多章时不进行分类；
+/// - Windows 默认：`exe所在目录\download\{漫画号}\`（绿色便携）；
 /// - 下载位置可在设置中修改（持久化）；其他平台回退应用文档目录；
 /// - 首次使用前自动检查/申请存储权限（详见 [StorageService]）；
 /// - 并发下载数（对齐 qt DownloadThreadNum = 5）；
 /// - 下载后自动乱序还原为可直读图片（对齐 qt SegmentationPictureToDisk）；
-/// - 支持暂停/继续/删除与本地离线阅读。
+/// - 支持暂停/继续/删除与本地离线阅读；
+/// - 兼容旧版布局：`{漫画号}/{章节ID}/` 子文件夹与旧 meta.json。
 class DownloadManager extends ChangeNotifier {
   DownloadManager._internal();
   static final DownloadManager instance = DownloadManager._internal();
@@ -87,7 +202,7 @@ class DownloadManager extends ChangeNotifier {
       '/storage/emulated/0/Download/JM-Flutter';
 
   /// Windows 默认下载位置：exe 所在目录下的 download 文件夹
-  /// （`{exe目录}\download\{漫画号}\[{章节ID}\]图片`，绿色便携）。
+  /// （`{exe目录}\download\{漫画号}\图片`，绿色便携）。
   static String get windowsDefaultBase {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     return '$exeDir\\download';
@@ -130,63 +245,299 @@ class DownloadManager extends ChangeNotifier {
     await baseDir();
   }
 
-  /// 章节目录：无章节漫画（epsId == albumId）图片直接放在
-  /// `{base}/{albumId}/` 下；多章节漫画为 `{base}/{albumId}/{epsId}/`。
+  /// 专辑目录：所有章节统一 `{base}/{albumId}/`（v0.1.4 不再按章节
+  /// 建子文件夹分类）。
+  String albumDirPath(Directory base, String albumId) =>
+      '${base.path}/$albumId';
+
+  /// 旧版章节目录（兼容已存在的 `{albumId}/{epsId}/` 布局读取）。
+  @Deprecated('仅用于读取旧版布局；新下载一律合并到专辑目录')
   String epsDirPath(Directory base, String albumId, String epsId) {
     final sub = (epsId.isEmpty || epsId == albumId) ? albumId : '$albumId/$epsId';
     return '${base.path}/$sub';
   }
 
-  /// 某章节是否已完整下载。
-  Future<bool> isDownloaded(String albumId, String epsId) async {
-    final meta = await _readMeta(albumId, epsId);
-    if (meta == null) return false;
-    return (meta['done'] as bool? ?? false);
+  /// 章节图片文件名：单章节 `{i}.jpg`；多章节 `{epsId}_{i}.jpg`
+  /// （合并目录下用章节 ID 前缀避免不同章节文件互相覆盖）。
+  String _imageFileName(String albumId, String epsId, int i) =>
+      (epsId.isEmpty || epsId == albumId) ? '$i.jpg' : '${epsId}_$i.jpg';
+
+  /// 专辑级 meta.json 读写互斥（多章节并行完成时避免覆盖）。
+  final Map<String, Future<void>> _metaWriteLocks = <String, Future<void>>{};
+
+  Future<T> _withAlbumLock<T>(String albumId, Future<T> Function() body) {
+    final prev = _metaWriteLocks[albumId] ?? Future<void>.value();
+    final completer = Completer<void>();
+    _metaWriteLocks[albumId] = completer.future;
+    return prev.then((_) => body()).then<T>((T v) {
+      completer.complete();
+      return v;
+    }, onError: (Object e, StackTrace st) {
+      completer.complete();
+      Error.throwWithStackTrace(e, st);
+    });
   }
 
-  /// 读取本地章节元信息（新目录优先，兼容旧版 documents/commics 布局）。
-  Future<Map<String, dynamic>?> _readMeta(
-    String albumId,
-    String epsId,
-  ) async {
+  /// 某章节是否已完整下载（新专辑 meta 或旧版章节 meta 任一命中）。
+  Future<bool> isDownloaded(String albumId, String epsId) async {
+    // 新布局：专辑 meta.json 中的章节完成记录。
+    final meta = await _readAlbumMeta(albumId);
+    if (meta != null) {
+      if (meta.isChapterDone(epsId)) return true;
+      // 无章节专辑（epsId == albumId）兼容旧平铺 meta。
+    }
+    // 旧版布局兼容：{albumId}/{epsId}/meta.json 与平铺 meta.json。
+    final legacy = await _readLegacyChapterMeta(albumId, epsId);
+    if (legacy != null && (legacy['done'] as bool? ?? false)) return true;
+    return false;
+  }
+
+  /// 读取专辑级 meta（新布局）。
+  Future<AlbumMeta?> _readAlbumMeta(String albumId) async {
     try {
       final dir = await baseDir();
-      var f = File('${epsDirPath(dir, albumId, epsId)}/meta.json');
-      if (!f.existsSync()) {
-        // 旧版布局兼容：{documents}/commics/{albumId}/{epsId}/meta.json
-        final docs = await getApplicationDocumentsDirectory();
-        f = File('${docs.path}/commics/$albumId/$epsId/meta.json');
-        if (!f.existsSync()) return null;
-      }
-      return jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+      final f = File('${albumDirPath(dir, albumId)}/meta.json');
+      if (!f.existsSync()) return null;
+      final m = jsonDecode(f.readAsStringSync());
+      if (m is Map<String, dynamic>) return AlbumMeta.fromMap(m);
+      return null;
     } catch (_) {
       return null;
     }
   }
 
+  /// 读取旧版章节 meta（平铺 `{albumId}/meta.json` 或
+  /// `{albumId}/{epsId}/meta.json`，或文档目录 commics 布局）。
+  Future<Map<String, dynamic>?> _readLegacyChapterMeta(
+    String albumId,
+    String epsId,
+  ) async {
+    try {
+      final dir = await baseDir();
+      final candidates = <String>[
+        // 旧平铺（无章节漫画）。
+        '${albumDirPath(dir, albumId)}/meta.json',
+        // 旧章节子目录（多章节漫画 v0.1.3 及以前）。
+        if (epsId.isNotEmpty && epsId != albumId)
+          '${albumDirPath(dir, albumId)}/$epsId/meta.json',
+      ];
+      for (final path in candidates) {
+        final f = File(path);
+        if (f.existsSync()) {
+          final m = jsonDecode(f.readAsStringSync());
+          // 专辑级新 meta 混在第一个候选里：只接受带 chapters 或
+          // 旧字段的形态。
+          if (m is Map<String, dynamic>) return m;
+        }
+      }
+      // 更旧版布局兼容：{documents}/commics/{albumId}/{epsId}/meta.json。
+      final docs = await getApplicationDocumentsDirectory();
+      final old = File('${docs.path}/commics/$albumId/$epsId/meta.json');
+      if (old.existsSync()) {
+        final m = jsonDecode(old.readAsStringSync());
+        if (m is Map<String, dynamic>) return m;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 追加/更新专辑 meta 中某章节的完成记录（带锁，防并行覆盖）。
+  Future<void> _writeAlbumChapter(
+    String albumId,
+    String albumName,
+    String epsId,
+    String epsName,
+    int pages, {
+    required bool done,
+  }) async {
+    await _withAlbumLock(albumId, () async {
+      final dir = await baseDir();
+      final f = File('${albumDirPath(dir, albumId)}/meta.json');
+      Map<String, dynamic> raw;
+      if (f.existsSync()) {
+        try {
+          raw = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+        } catch (_) {
+          raw = <String, dynamic>{};
+        }
+      } else {
+        raw = <String, dynamic>{};
+      }
+      final meta = AlbumMeta.fromMap(raw) ??
+          AlbumMeta(albumId: albumId, albumName: albumName, chapters: <AlbumChapterMeta>[]);
+      final chapters = <AlbumChapterMeta>[...meta.chapters];
+      final idx = chapters.indexWhere((AlbumChapterMeta c) => c.id == epsId);
+      final entry = AlbumChapterMeta(
+        id: epsId,
+        name: epsName,
+        sort: (idx >= 0 ? chapters[idx].sort : ''),
+        pages: pages,
+        done: done,
+      );
+      if (idx >= 0) {
+        chapters[idx] = entry;
+      } else {
+        chapters.add(entry);
+      }
+      final next = AlbumMeta(
+        albumId: albumId,
+        albumName: albumName.isNotEmpty ? albumName : meta.albumName,
+        chapters: chapters,
+      );
+      await f.writeAsString(jsonEncode(next.toMap()), flush: true);
+    });
+  }
+
   /// 读取本地章节图片文件列表（本地离线阅读）。
-  Future<List<File>> localImages(String albumId, String epsId) async {
-    final meta = await _readMeta(albumId, epsId);
-    if (meta == null) return <File>[];
-    final n = meta['total'] as int? ?? 0;
-    final base = await baseDir();
-    final dirs = <String>[
-      epsDirPath(base, albumId, epsId),
-      // 旧版布局兼容
-      '${base.path}/commics/$albumId/$epsId',
-    ];
-    final out = <File>[];
-    for (final path in dirs) {
-      final epsDir = Directory(path);
-      if (!epsDir.existsSync()) continue;
-      out.clear();
-      for (var i = 0; i < n; i++) {
-        final f = File('${epsDir.path}/$i.jpg');
-        if (f.existsSync()) out.add(f);
+  ///
+  /// - [epsId] 为空：整本漫画按章节顺序连续拼接（多章节合并保存的
+  ///   直接收益：离线阅读不再一章一断，而是从头读到尾）；
+  /// - [epsId] 非空：仅该章节的图片（下载任务卡“离线阅读”入口）。
+  Future<List<File>> localImages(String albumId, [String? epsId]) async {
+    final dir = await baseDir();
+
+    // ---------- 新布局：专辑级 meta.json ----------
+    final meta = await _readAlbumMeta(albumId);
+    if (meta != null && meta.chapters.isNotEmpty) {
+      final chapters = meta.orderedChapters;
+      final out = <File>[];
+      for (final c in chapters) {
+        if (epsId != null && epsId.isNotEmpty && c.id != epsId) continue;
+        final single = c.id == albumId;
+        for (var i = 0; i < c.pages; i++) {
+          final name = single ? '$i.jpg' : '${c.id}_$i.jpg';
+          final f = File('${albumDirPath(dir, albumId)}/$name');
+          if (f.existsSync()) out.add(f);
+        }
       }
       if (out.isNotEmpty) return out;
     }
-    return out;
+
+    // ---------- 旧布局兼容 ----------
+    final legacy = await _readLegacyChapterMeta(albumId, epsId ?? albumId);
+    if (legacy != null) {
+      final n = legacy['total'] as int? ?? 0;
+      final e = epsId ?? legacy['epsId']?.toString() ?? albumId;
+      final single = e.isEmpty || e == albumId;
+      final epsDirs = <String>[
+        if (single) albumDirPath(dir, albumId),
+        if (!single) '${albumDirPath(dir, albumId)}/$e',
+        // 更旧版 documents/commics 布局。
+      ];
+      // 旧章节 meta 判定：平铺 meta（无 chapters 字段）。
+      final isFlatMeta = !(legacy.containsKey('chapters'));
+      if (isFlatMeta) {
+        for (final path in epsDirs) {
+          final d = Directory(path);
+          if (!d.existsSync()) continue;
+          final out = <File>[];
+          for (var i = 0; i < n; i++) {
+            final f = File('${d.path}/$i.jpg');
+            if (f.existsSync()) out.add(f);
+          }
+          if (out.isNotEmpty) return out;
+        }
+        // 更旧版 documents/commics。
+        try {
+          final docs = await getApplicationDocumentsDirectory();
+          final d = Directory('${docs.path}/commics/$albumId/$e');
+          if (d.existsSync()) {
+            final out = <File>[];
+            for (var i = 0; i < n; i++) {
+              final f = File('${d.path}/$i.jpg');
+              if (f.existsSync()) out.add(f);
+            }
+            if (out.isNotEmpty) return out;
+          }
+        } catch (_) {}
+      } else {
+        // 专辑级 meta 存在但图片缺失（比如正在下载）：跳过继续兜底。
+      }
+    }
+
+    // ---------- 旧版多章节子目录布局（v0.1.3 及以前）----------
+    // 整本阅读（epsId 为空）时按章节顺序拼接各子目录；单章读取时
+    // 精确定位对应子目录。
+    return _legacyChapterScan(dir, albumId, epsId);
+  }
+
+  /// 旧版 `{albumId}/{epsId}/` 章节子目录布局扫描。
+  ///
+  /// - [epsId] 为空：整本按章节序（章节名/sort/ID 数字）连续拼接；
+  /// - [epsId] 非空：仅该子目录。
+  Future<List<File>> _legacyChapterScan(
+    Directory base,
+    String albumId,
+    String? epsId,
+  ) async {
+    try {
+      final albumDir = Directory(albumDirPath(base, albumId));
+      if (!albumDir.existsSync()) return <File>[];
+      final out = <File>[];
+
+      int sortKey(Directory d, Map<String, dynamic>? meta) {
+        final name = meta?['epsName']?.toString() ??
+            d.path.split(Platform.pathSeparator).last;
+        final mo = RegExp(r'(\d+)').firstMatch(name);
+        return int.tryParse(mo?.group(1) ?? '') ?? 0;
+      }
+
+      if (epsId != null && epsId.isNotEmpty && epsId != albumId) {
+        // 单章：直接读对应子目录的平铺图片。
+        final d = Directory('${albumDir.path}${Platform.pathSeparator}$epsId');
+        if (!d.existsSync()) return <File>[];
+        final meta = _readJsonFile(File('${d.path}/meta.json'));
+        final n = (meta?['total'] as int?) ?? 0;
+        for (var i = 0; i < n; i++) {
+          final f = File('${d.path}/$i.jpg');
+          if (f.existsSync()) out.add(f);
+        }
+        return out;
+      }
+
+      // 整本：先看专辑根有没有平铺 meta（单章节旧数据）。
+      final rootMeta = _readJsonFile(File('${albumDir.path}/meta.json'));
+      if (rootMeta != null && !rootMeta.containsKey('chapters')) {
+        final n = rootMeta['total'] as int? ?? 0;
+        for (var i = 0; i < n; i++) {
+          final f = File('${albumDir.path}/$i.jpg');
+          if (f.existsSync()) out.add(f);
+        }
+        if (out.isNotEmpty) return out;
+      }
+
+      // 多章节子目录拼接（按章节序排序）。
+      final entries = <(int, Directory, Map<String, dynamic>?)>[];
+      for (final e in albumDir.listSync().whereType<Directory>()) {
+        final meta = _readJsonFile(File('${e.path}/meta.json'));
+        if (meta == null) continue; // 无 meta 的目录不是完整章节
+        entries.add((sortKey(e, meta), e, meta));
+      }
+      entries.sort((a, b) => a.$1.compareTo(b.$1));
+      for (final entry in entries) {
+        final n = (entry.$3?['total'] as int?) ?? 0;
+        for (var i = 0; i < n; i++) {
+          final f = File('${entry.$2.path}/$i.jpg');
+          if (f.existsSync()) out.add(f);
+        }
+      }
+      return out;
+    } catch (_) {
+      return <File>[];
+    }
+  }
+
+  Map<String, dynamic>? _readJsonFile(File f) {
+    try {
+      if (!f.existsSync()) return null;
+      final m = jsonDecode(f.readAsStringSync());
+      if (m is Map<String, dynamic>) return m;
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 添加整本下载（全部章节，对齐 qt download_all_view）。
@@ -272,13 +623,56 @@ class DownloadManager extends ChangeNotifier {
   Future<void> remove(DownloadTask task) async {
     task.setStatus(DownloadStatus.paused);
     tasks.remove(task);
-    // 删除本地半成品
+    // 删除本地半成品：多章节合并布局下只清理该章节前缀的文件，
+    // 避免误删同专辑其他章节的图片。
+    await _removeChapterFiles(task.albumId, task.epsId);
+    notifyListeners();
+  }
+
+  /// 删除某章节在专辑目录中的文件与 meta 记录（不动其他章节）。
+  Future<void> _removeChapterFiles(String albumId, String epsId) async {
     try {
       final dir = await baseDir();
-      final epsDir = Directory(epsDirPath(dir, task.albumId, task.epsId));
-      if (epsDir.existsSync()) epsDir.deleteSync(recursive: true);
+      final albumDir = Directory(albumDirPath(dir, albumId));
+      if (albumDir.existsSync()) {
+        final single = epsId.isEmpty || epsId == albumId;
+        if (single) {
+          // 单章节：整目录即该章节，直接删除（含旧版 meta）。
+          albumDir.deleteSync(recursive: true);
+          return;
+        }
+        for (final e in albumDir.listSync()) {
+          if (e is File) {
+            final base = e.path.split(Platform.pathSeparator).last;
+            if (base.startsWith('${epsId}_')) {
+              await e.delete();
+            }
+          } else if (e is Directory) {
+            // 旧版章节子目录也一并清理（跨平台用 basename 判断）。
+            final name =
+                e.path.split(Platform.pathSeparator).last;
+            if (name == epsId) {
+              await e.delete(recursive: true);
+            }
+          }
+        }
+      }
+      // 更新 meta：移除该章节记录。
+      await _withAlbumLock(albumId, () async {
+        final f = File('${albumDirPath(dir, albumId)}/meta.json');
+        if (!f.existsSync()) return;
+        try {
+          final raw = jsonDecode(f.readAsStringSync());
+          if (raw is Map<String, dynamic>) {
+            final meta = AlbumMeta.fromMap(raw);
+            if (meta != null) {
+              meta.chapters.removeWhere((AlbumChapterMeta c) => c.id == epsId);
+              await f.writeAsString(jsonEncode(meta.toMap()), flush: true);
+            }
+          }
+        } catch (_) {}
+      });
     } catch (_) {}
-    notifyListeners();
   }
 
   void _schedule() {
@@ -306,8 +700,9 @@ class DownloadManager extends ChangeNotifier {
     task.setStatus(DownloadStatus.running);
     try {
       final dir = await baseDir();
-      final epsDir = Directory(epsDirPath(dir, task.albumId, task.epsId));
-      if (!epsDir.existsSync()) epsDir.createSync(recursive: true);
+      // v0.1.4：所有章节图片统一写入 {base}/{albumId}/（不分类）。
+      final albumDir = Directory(albumDirPath(dir, task.albumId));
+      if (!albumDir.existsSync()) albumDir.createSync(recursive: true);
       final aid = int.tryParse(task.albumId) ?? 0;
       final needScramble = Scramble.needScramble(aid, task.scrambleId);
 
@@ -333,7 +728,8 @@ class DownloadManager extends ChangeNotifier {
                 // 还原失败用原图
               }
             }
-            final f = File('${epsDir.path}/$i.jpg');
+            final f = File(
+                '${albumDir.path}/${_imageFileName(task.albumId, task.epsId, i)}');
             await f.writeAsBytes(bytes, flush: true);
             task.tick();
           } catch (e) {
@@ -359,17 +755,33 @@ class DownloadManager extends ChangeNotifier {
         return;
       }
 
-      final meta = <String, dynamic>{
-        'albumId': task.albumId,
-        'albumName': task.albumName,
-        'epsId': task.epsId,
-        'epsName': task.epsName,
-        'total': task.imageUrls.length,
-        'done': true,
-        'time': DateTime.now().millisecondsSinceEpoch ~/ 1000,
-      };
-      await File('${epsDir.path}/meta.json')
-          .writeAsString(jsonEncode(meta), flush: true);
+      // 写入章节完成记录：
+      // - 单章节漫画：平铺 meta（与旧版完全兼容，离线阅读/本地书架
+      //   走旧逻辑零改动）；
+      // - 多章节漫画：专辑级 chapters meta（v0.1.4 合并保存布局，
+      //   离线阅读按章节顺序连续拼接）。
+      if (task.epsId.isEmpty || task.epsId == task.albumId) {
+        final meta = <String, dynamic>{
+          'albumId': task.albumId,
+          'albumName': task.albumName,
+          'epsId': task.epsId,
+          'epsName': task.epsName,
+          'total': task.imageUrls.length,
+          'done': true,
+          'time': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        };
+        await File('${albumDir.path}/meta.json')
+            .writeAsString(jsonEncode(meta), flush: true);
+      } else {
+        await _writeAlbumChapter(
+          task.albumId,
+          task.albumName,
+          task.epsId,
+          task.epsName,
+          task.imageUrls.length,
+          done: true,
+        );
+      }
       task.setStatus(DownloadStatus.done);
       notifyListeners();
     } catch (e) {

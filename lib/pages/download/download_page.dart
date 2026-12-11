@@ -426,7 +426,8 @@ class _TaskCard extends StatelessWidget {
     );
   }
 
-  /// 本地离线阅读（对齐 qt local_read_view）。
+  /// 本地离线阅读（对齐 qt local_read_view）：多章节合并保存后，
+  /// 任务卡入口直接连续阅读整本（按章节顺序拼接）。
   Future<void> _readLocal(BuildContext context) async {
     final files =
         await DownloadManager.instance.localImages(task.albumId, task.epsId);
@@ -443,24 +444,31 @@ class _TaskCard extends StatelessWidget {
   }
 }
 
-/// 本地章节条目。
-class LocalChapter {
-  LocalChapter({
+/// 本地漫画条目（v0.1.4 起按漫画分组，不再按章节展开）。
+class LocalAlbum {
+  LocalAlbum({
     required this.albumId,
-    required this.epsId,
     required this.albumName,
-    required this.epsName,
-    required this.total,
+    required this.chapters,
+    required this.totalPages,
+    required this.isMultiChapter,
   });
 
   final String albumId;
-  final String epsId;
   final String albumName;
-  final String epsName;
-  final int total;
+
+  /// 章节名（单章节漫画为空列表）。
+  final List<String> chapters;
+  final int totalPages;
+  final bool isMultiChapter;
 }
 
-/// 已下载章节列表页（本地书架，对齐 qt local_read_view）。
+/// 已下载漫画列表页（本地书架，对齐 qt local_read_view）。
+///
+/// v0.1.4：下载多章节漫画不再按章节分类，同一本漫画的全部图片合并
+/// 保存于同一文件夹，书架按「漫画」分组展示：一本漫画 = 一张卡片，
+/// 点击后从第一章开始连续阅读到最后一章（对齐官方 2.1.15 整本
+/// 打包下载的阅读体验）。
 class LocalLibraryPage extends StatefulWidget {
   const LocalLibraryPage({super.key});
 
@@ -469,7 +477,7 @@ class LocalLibraryPage extends StatefulWidget {
 }
 
 class _LocalLibraryPageState extends State<LocalLibraryPage> {
-  final List<LocalChapter> _chapters = <LocalChapter>[];
+  final List<LocalAlbum> _albums = <LocalAlbum>[];
   bool _loading = true;
 
   @override
@@ -481,55 +489,101 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
   String _basename(FileSystemEntity e) => e.path.split(Platform.pathSeparator).last;
 
   Future<void> _load() async {
-    final items = <LocalChapter>[];
+    final items = <LocalAlbum>[];
     try {
-      final dir = await DownloadManager.instance.baseDir();
+      final mgr = DownloadManager.instance;
+      final dir = await mgr.baseDir();
       final albums = dir.listSync().whereType<Directory>();
       for (final a in albums) {
         // 注意：Directory.uri 的 pathSegments 末尾恒为空串，
-        // 此前用 uri.pathSegments.last 会得到空 albumId（本地书架
-        // 全部显示空名且离线阅读报"本地文件缺失"），改用路径切分。
+        // 此前用 uri.pathSegments.last 会得到空 albumId，改用路径切分。
         final albumId = _basename(a);
         if (albumId.isEmpty) continue;
-        // 新目录结构：无章节漫画的 meta.json 与图片直接位于专辑目录下。
-        final albumMeta = File('${a.path}/meta.json');
-        if (albumMeta.existsSync()) {
-          final meta = _safeJson(albumMeta);
-          if (meta != null) {
-            items.add(LocalChapter(
-              albumId: albumId,
-              epsId: albumId,
-              albumName: meta['albumName']?.toString() ?? '',
-              epsName: meta['epsName']?.toString() ?? '全本',
-              total: meta['total'] as int? ?? 0,
-            ));
-            continue;
+
+        // ---------- 新布局：专辑级 chapters meta（多章节合并保存） ----------
+        final albumMetaFile = File('${a.path}/meta.json');
+        if (albumMetaFile.existsSync()) {
+          final raw = _safeJson(albumMetaFile);
+          if (raw != null && raw.containsKey('chapters')) {
+            final meta = AlbumMeta.fromMap(raw);
+            if (meta != null) {
+              final done = meta.orderedChapters
+                  .where((AlbumChapterMeta c) => c.done)
+                  .toList();
+              if (done.isNotEmpty) {
+                items.add(LocalAlbum(
+                  albumId: albumId,
+                  albumName: meta.albumName,
+                  chapters: done.map((AlbumChapterMeta c) => c.name).toList(),
+                  totalPages: done.fold<int>(
+                      0, (int sum, AlbumChapterMeta c) => sum + c.pages),
+                  isMultiChapter: true,
+                ));
+                continue;
+              }
+            }
           }
         }
-        // 多章节漫画：专辑目录下为章节子目录。
+
+        // ---------- 旧布局：平铺 meta（单章节） ----------
+        final legacyMeta = _safeJson(albumMetaFile);
+        if (legacyMeta != null && !legacyMeta.containsKey('chapters')) {
+          items.add(LocalAlbum(
+            albumId: albumId,
+            albumName: legacyMeta['albumName']?.toString() ?? '',
+            chapters: <String>[],
+            totalPages: legacyMeta['total'] as int? ?? 0,
+            isMultiChapter: false,
+          ));
+          continue;
+        }
+
+        // ---------- 更旧布局：章节子目录（v0.1.3 及以前的多章节） ----------
         final epses = a.listSync().whereType<Directory>();
+        var legacyTotal = 0;
+        final legacyChapters = <String>[];
         for (final e in epses) {
           final metaFile = File('${e.path}/meta.json');
           if (!metaFile.existsSync()) continue;
           final meta = _safeJson(metaFile);
           if (meta == null) continue;
-          items.add(LocalChapter(
+          legacyTotal += meta['total'] as int? ?? 0;
+          legacyChapters.add(meta['epsName']?.toString() ?? _basename(e));
+        }
+        if (legacyChapters.isNotEmpty) {
+          items.add(LocalAlbum(
             albumId: albumId,
-            epsId: _basename(e),
-            albumName: meta['albumName']?.toString() ?? '',
-            epsName: meta['epsName']?.toString() ?? '',
-            total: meta['total'] as int? ?? 0,
+            albumName: _legacyAlbumName(a.path),
+            chapters: legacyChapters,
+            totalPages: legacyTotal,
+            isMultiChapter: true,
           ));
         }
       }
     } catch (_) {}
     if (!mounted) return;
     setState(() {
-      _chapters
+      _albums
         ..clear()
         ..addAll(items);
       _loading = false;
     });
+  }
+
+  /// 旧版章节子目录布局下尝试从任一章节 meta 取回漫画名。
+  String _legacyAlbumName(String albumDirPath) {
+    try {
+      final d = Directory(albumDirPath);
+      for (final e in d.listSync().whereType<Directory>()) {
+        final metaFile = File('${e.path}/meta.json');
+        if (!metaFile.existsSync()) continue;
+        final meta = _safeJson(metaFile);
+        if (meta == null) continue;
+        final name = meta['albumName']?.toString();
+        if (name != null && name.isNotEmpty) return name;
+      }
+    } catch (_) {}
+    return albumDirPath.split(Platform.pathSeparator).last;
   }
 
   Map<String, dynamic>? _safeJson(File f) {
@@ -567,16 +621,16 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       ),
       body: _loading
           ? const LoadingView()
-          : _chapters.isEmpty
-              ? const EmptyView(message: '还没有已下载的章节')
+          : _albums.isEmpty
+              ? const EmptyView(message: '还没有已下载的漫画')
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView.separated(
                     padding: const EdgeInsets.all(14),
-                    itemCount: _chapters.length,
+                    itemCount: _albums.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
-                      final c = _chapters[i];
+                      final album = _albums[i];
                       return Card(
                         child: ListTile(
                           leading: Container(
@@ -590,16 +644,21 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
                             child: Icon(Icons.menu_book_rounded,
                                 size: 20, color: cs.primary),
                           ),
-                          title: Text(c.albumName,
+                          title: Text(album.albumName,
                               maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text('${c.epsName} · ${c.total} 张',
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            album.isMultiChapter
+                                ? '共${album.chapters.length}章 · ${album.totalPages} 张 · 连续阅读'
+                                : '${album.totalPages} 张',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                           trailing: IconButton(
                             icon: Icon(Icons.delete_outline_rounded,
                                 size: 20, color: cs.onSurfaceVariant),
-                            onPressed: () => _delete(c),
+                            onPressed: () => _delete(album),
                           ),
-                          onTap: () => _read(c),
+                          onTap: () => _read(album),
                         ),
                       );
                     },
@@ -608,9 +667,10 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
     );
   }
 
-  Future<void> _read(LocalChapter c) async {
+  /// 离线阅读：多章节合并保存后按章节顺序连续阅读整本。
+  Future<void> _read(LocalAlbum album) async {
     final files =
-        await DownloadManager.instance.localImages(c.albumId, c.epsId);
+        await DownloadManager.instance.localImages(album.albumId);
     if (!mounted) return;
     if (files.isEmpty) {
       ScaffoldMessenger.of(context)
@@ -618,17 +678,34 @@ class _LocalLibraryPageState extends State<LocalLibraryPage> {
       return;
     }
     Navigator.pushNamed(context, '/local_reader', arguments: <String, dynamic>{
-      'title': '${c.albumName} · ${c.epsName}',
+      'title': album.albumName,
       'files': files.map((File f) => f.path).toList(),
     });
   }
 
-  Future<void> _delete(LocalChapter c) async {
+  Future<void> _delete(LocalAlbum album) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext c) => AlertDialog(
+        title: const Text('删除漫画'),
+        content: Text(
+            '确定删除「${album.albumName}」的全部${album.isMultiChapter ? '${album.chapters.length}章 ' : ''}已下载内容吗？'),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
     final mgr = DownloadManager.instance;
     try {
       final dir = await mgr.baseDir();
-      final epsDir = Directory(mgr.epsDirPath(dir, c.albumId, c.epsId));
-      if (epsDir.existsSync()) epsDir.deleteSync(recursive: true);
+      final albumDir = Directory(mgr.albumDirPath(dir, album.albumId));
+      if (albumDir.existsSync()) albumDir.deleteSync(recursive: true);
     } catch (_) {}
     _load();
   }

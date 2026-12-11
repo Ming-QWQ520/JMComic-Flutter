@@ -145,14 +145,3 @@ class _Tilt3DCardState extends State<Tilt3DCard> {
     );
   }
 }
-
-/// 弹簧曲线（物理仿真开关开启时的交互回弹曲线）。
-///
-/// 开启物理仿真：交互返回 elasticOut（轻微过冲回弹，弹簧仿真观感）；
-/// 关闭：标准 easeOut。
-Curve springCurve(BuildContext context) {
-  final physicsOn = context.select<AppState, bool>(
-    (AppState s) => s.anim.physicsAnimations,
-  );
-  return physicsOn ? Curves.easeOutBack : Curves.easeOut;
-}

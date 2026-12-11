@@ -11,6 +11,7 @@ import '../core/protocol/models.dart';
 import '../services/download_manager.dart';
 import '../services/github_service.dart';
 import '../services/local_store.dart';
+import '../widgets/liquid_glass.dart';
 
 /// 阅读方向。
 enum ReadDirection { vertical, horizontal, rightToLeft }
@@ -35,7 +36,6 @@ class AppState extends ChangeNotifier {
     _anim = AnimationOptions.fromMap(<String, Object>{
       'anim_page_transitions': _store.getBoolSync('anim_page_transitions', true),
       'anim_hero': _store.getBoolSync('anim_hero', true),
-      'anim_physics': _store.getBoolSync('anim_physics', false),
       'anim_card3d': _store.getBoolSync('anim_card3d', false),
     });
     _volumeKeyPaging = _store.getBoolSync('volume_key_paging', true);
@@ -68,6 +68,17 @@ class AppState extends ChangeNotifier {
     if (_cardOpacity > 1) _cardOpacity = 1;
     _appLockEnabled = _store.getBoolSync('app_lock_enabled', false);
     _readerLineButton = _store.getBoolSync('reader_line_button', true);
+    // 底栏液态玻璃（对齐 hobo：模糊总开关 + 风格 + 磨砂/折射双滑杆）。
+    _dockBlurEffects = _store.getBoolSync('dock_blur_effects', true);
+    _dockStyle = _store.getStringSync('dock_glass_style', 'prism') == 'crystal'
+        ? DockGlassPreset.crystal
+        : DockGlassPreset.prism;
+    _dockFrost = _store.getIntSync('dock_frost', 20) / 100.0;
+    if (_dockFrost < 0) _dockFrost = 0;
+    if (_dockFrost > 1) _dockFrost = 1;
+    _dockRefraction = _store.getIntSync('dock_refraction', 85) / 100.0;
+    if (_dockRefraction < 0) _dockRefraction = 0;
+    if (_dockRefraction > 1) _dockRefraction = 1;
   }
 
   final JmApi api = JmApi.instance;
@@ -171,8 +182,9 @@ class AppState extends ChangeNotifier {
   bool _appLockEnabled = false;
   bool get appLockEnabled => _appLockEnabled;
 
-  // ---------- 动画设置（设置 > 动画设置） ----------
-  /// 四类动效开关，默认只开「页面转场 + Hero」。
+  // ---------- 动画设置（设置 > 外观） ----------
+  /// 三类动效开关，默认只开「页面转场 + Hero」
+  /// （v0.1.4 移除物理仿真开关，见 AnimationOptions 注释）。
   AnimationOptions _anim = AnimationOptions();
   AnimationOptions get anim => _anim;
 
@@ -180,7 +192,6 @@ class AppState extends ChangeNotifier {
   Future<void> setAnimOption({
     bool? pageTransitions,
     bool? hero,
-    bool? physics,
     bool? card3d,
   }) async {
     if (pageTransitions != null) {
@@ -191,15 +202,71 @@ class AppState extends ChangeNotifier {
       _anim.heroEnabled = hero;
       await _store.setBool('anim_hero', hero);
     }
-    if (physics != null) {
-      _anim.physicsAnimations = physics;
-      await _store.setBool('anim_physics', physics);
-    }
     if (card3d != null) {
       _anim.card3d = card3d;
       await _store.setBool('anim_card3d', card3d);
     }
     notifyListeners();
+  }
+
+  // ---------- 底栏液态玻璃（设置 > 外观 > 底栏液态玻璃） ----------
+  /// 模糊效果总开关（关闭时底栏退化为半透明着色胶囊，省 GPU）。
+  bool _dockBlurEffects = true;
+  bool get dockBlurEffects => _dockBlurEffects;
+
+  /// 底栏玻璃风格预设。
+  DockGlassPreset _dockStyle = DockGlassPreset.prism;
+  DockGlassPreset get dockStyle => _dockStyle;
+
+  /// 磨砂 0..1（模糊半径 0..24dp + 蒙纱不透明度）。
+  double _dockFrost = 0.2;
+  double get dockFrost => _dockFrost;
+
+  /// 折射 0..1（边缘亮环与高光强度）。
+  double _dockRefraction = 0.85;
+  double get dockRefraction => _dockRefraction;
+
+  /// 组合当前底栏玻璃配置。
+  DockGlassStyle get dockGlassStyle => _dockStyle == DockGlassPreset.crystal
+      ? DockGlassStyle.crystal(frost: _dockFrost, refraction: _dockRefraction)
+      : const DockGlassStyle.prism();
+
+  Future<void> setDockBlurEffects(bool v) async {
+    _dockBlurEffects = v;
+    notifyListeners();
+    await _store.setBool('dock_blur_effects', v);
+  }
+
+  Future<void> setDockStyle(DockGlassPreset v) async {
+    _dockStyle = v;
+    notifyListeners();
+    await _store.setString('dock_glass_style', v.name);
+  }
+
+  Future<void> setDockFrost(double v) async {
+    _dockFrost = v.clamp(0.0, 1.0);
+    notifyListeners();
+    // 持久化为整数百分比（0~100）。
+    await _store.setInt('dock_frost', (_dockFrost * 100).round());
+  }
+
+  Future<void> setDockRefraction(double v) async {
+    _dockRefraction = v.clamp(0.0, 1.0);
+    notifyListeners();
+    await _store.setInt('dock_refraction', (_dockRefraction * 100).round());
+  }
+
+  /// 恢复默认底栏玻璃（Prism / 磨砂 20% / 折射 85% / 模糊开）。
+  Future<void> resetDockGlass() async {
+    _dockStyle = DockGlassPreset.prism;
+    _dockFrost = 0.2;
+    _dockRefraction = 0.85;
+    _dockBlurEffects = true;
+    notifyListeners();
+    await _store.setString('dock_glass_style', 'prism');
+    await _store.setInt('dock_frost', 20);
+    await _store.setInt('dock_refraction', 85);
+    await _store.setBool('dock_blur_effects', true);
   }
 
   /// 写入应用锁开关（设置页在本地认证通过后才调用）。
@@ -266,7 +333,6 @@ class AppState extends ChangeNotifier {
         'anim_page_transitions':
             await _store.getBool('anim_page_transitions', true),
         'anim_hero': await _store.getBool('anim_hero', true),
-        'anim_physics': await _store.getBool('anim_physics', false),
         'anim_card3d': await _store.getBool('anim_card3d', false),
       });
       _volumeKeyPaging = await _store.getBool('volume_key_paging', true);

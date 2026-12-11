@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 /// 当前应用版本（与 pubspec.yaml `version:` 保持一致；GitHub Release
 /// 中的 APK 命名同样使用该版本号，检测更新据此比对。core_test.dart
 /// 有同步性测试防止两者漂移）。
-const String kAppVersion = '0.1.3';
+const String kAppVersion = '0.1.4';
 
 /// 主题配色方案（需求变更：去除橙色系，仅保留深/浅两套青色配色）。
 ///
@@ -116,34 +116,32 @@ class Dims {
   );
 }
 
-/// 动画开关集合（设置 > 动画设置）。
+/// 动画开关集合（设置 > 外观）。
 ///
-/// 需求：新增四类可独立开关的动效，默认只开启「页面转场」与「Hero 转场」：
+/// 需求：可独立开关的动效，默认只开启「页面转场」与「Hero 转场」：
 /// - [pageTransitions] 页面转场动画（滑动/淡入转场；关闭后瞬时切换）；
 /// - [heroEnabled] Hero 封面联动转场（列表封面 → 详情页头图）；
-/// - [physicsAnimations] 物理仿真动画（弹簧回弹/阻尼滚动物理）；
 /// - [card3d] 3D 卡片动画（封面卡片随触摸位置的透视倾斜）。
+///
+/// v0.1.4 起移除「物理仿真动画」开关：底栏改为 iOS 胶囊液态玻璃风格后
+/// 自带弹簧滑块动画，阻尼滚动/回弹不再作为独立选项暴露。
 class AnimationOptions {
   AnimationOptions({
     bool? pageTransitions,
     bool? hero,
-    bool? physics,
     bool? card3d,
   })  : pageTransitions = pageTransitions ?? true,
         heroEnabled = hero ?? true,
-        physicsAnimations = physics ?? false,
         card3d = card3d ?? false;
 
   bool pageTransitions;
   bool heroEnabled;
-  bool physicsAnimations;
   bool card3d;
 
-  /// 从持久化键值快照恢复（缺省回落默认值）。
+  /// 从持久化键值快照恢复（缺省回落默认值；旧 anim_physics 键忽略）。
   factory AnimationOptions.fromMap(Map<String, Object> m) => AnimationOptions(
         pageTransitions: (m['anim_page_transitions'] as bool?) ?? true,
         hero: (m['anim_hero'] as bool?) ?? true,
-        physics: (m['anim_physics'] as bool?) ?? false,
         card3d: (m['anim_card3d'] as bool?) ?? false,
       );
 }

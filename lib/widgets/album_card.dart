@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
 import '../core/protocol/models.dart';
-import '../state/app_state.dart';
 import 'entrance.dart';
 import 'motion.dart';
 
@@ -25,14 +23,10 @@ class AlbumCard extends StatelessWidget {
     final badge = album.categorySub.title.isNotEmpty
         ? album.categorySub.title
         : album.category.title;
-    // 物理仿真动画开启时按压反馈带弹簧回弹，否则标准缓动。
-    final physicsOn = context.select<AppState, bool>(
-      (AppState s) => s.anim.physicsAnimations,
-    );
 
     return Tilt3DCard(
       child: PressableScale(
-        spring: physicsOn,
+        spring: false,
         onTap:
             onTap ??
             () => Navigator.pushNamed(context, '/album', arguments: album),

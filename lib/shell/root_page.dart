@@ -8,10 +8,16 @@ import '../pages/user/profile_page.dart';
 import '../services/update_service.dart';
 import '../services/widget_bridge.dart';
 import '../state/app_state.dart';
-import '../widgets/glass.dart';
+import '../widgets/liquid_glass.dart';
 import '../widgets/update_dialog.dart';
 
-/// 根导航壳：首页 / 分类 / 搜索 / 我的。
+/// 根导航壳：发现 / 分类 / 搜索 / 我的。
+///
+/// v0.1.4 底栏重构为 iOS 胶囊液态玻璃风格（借鉴 ashshay/hobo 的
+/// NavigationDock）：悬浮胶囊 + 滑动透镜选中动画 + 可调磨砂/折射
+/// （设置 > 外观 > 底栏液态玻璃）。所有颜色派生自当前 Theme，
+/// 主题（浅色/深色/跟随系统）切换时即时跟随——修复旧实现深色模式
+/// 下底栏固定纯白的「不随主题变化」缺陷。
 class RootPage extends StatefulWidget {
   const RootPage({super.key});
 
@@ -63,49 +69,22 @@ class _RootPageState extends State<RootPage> {
   void _switchTo(int i) {
     if (i == _index) return;
     setState(() => _index = i);
-    // 物理仿真动画开启：animateToPage + easeOutBack 弹簧曲线（轻微过冲
-    // 回弹，模拟弹簧阻尼）；关闭：保持原 jumpToPage（零动画开销）。
-    final physicsOn = context.read<AppState>().anim.physicsAnimations;
-    if (physicsOn) {
-      _pageController
-          .animateToPage(
-            i,
-            duration: const Duration(milliseconds: 420),
-            curve: Curves.easeOutBack,
-          )
-          .catchError((_) {});
-    } else {
-      _pageController.jumpToPage(i);
-    }
+    // v0.1.4：物理仿真动画设置已移除，底栏透镜自带弹簧滑移动画；
+    // 页面切换统一 jumpToPage，零多余动画开销。
+    _pageController.jumpToPage(i);
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final appState = context.watch<AppState>();
-    final hasBg = appState.hasCustomBackground;
-    final cardOpacity = appState.cardOpacity;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    // 毛玻璃底栏（UI 重构）：底栏半透明白/暗面板；有自定义背景或前景
-    // 半透明时背后有真实可透内容，启用 BackdropFilter 高斯模糊；
-    // 纯色背景时只做半透明着色，不白跑 saveLayer。
-    final bool glassBlur = hasBg || cardOpacity < 1.0;
-    final Color navBarColor = dark
-        ? Colors.white.withValues(alpha: glassBlur ? 0.10 : 1.0)
-        : glassBlur
-            ? Colors.white.withValues(alpha: 0.68)
-            : cs.surface;
-    // 物理仿真：底栏切换 PageView 用回弹滚动物理。
-    final physicsOn = appState.anim.physicsAnimations;
+    // 只订阅底栏玻璃相关字段：拖动磨砂/折射滑杆时避免整棵页面树重建。
+    final (style: glassStyle, blurEnabled: blurEffects) = context.select<
+        AppState,
+        ({DockGlassStyle style, bool blurEnabled})>(
+      (AppState s) => (style: s.dockGlassStyle, blurEnabled: s.dockBlurEffects),
+    );
     return Scaffold(
       body: PageView(
         controller: _pageController,
-        // 物理仿真动画开启时使用 BouncingScrollPhysics（iOS 式阻尼回弹，
-        // 全平台一致）；关闭时保持默认 Clamping 物理。
-        physics: physicsOn
-            ? const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics())
-            : const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
         onPageChanged: (int i) {
           setState(() => _index = i);
           // 同步给 Android 原生用于双击退出判断：根路由（index 任意
@@ -120,51 +99,36 @@ class _RootPageState extends State<RootPage> {
           ProfilePage(),
         ],
       ),
-      // Scaffold 会自动在 NavigationBar 下方垫 MediaQuery.viewPadding.bottom
-      // （系统手势条高度），保证 edge-to-edge 下底栏不被遮挡。
-      // 毛玻璃底栏：GlassBottomBar 在有可透内容时挂 BackdropFilter。
-      bottomNavigationBar: GlassBottomBar(
-        blur: glassBlur,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(
-                color: cs.outlineVariant.withValues(alpha: 0.45),
-                width: 0.6,
-              ),
-            ),
+      // 悬浮胶囊底栏：transparent 容器包裹，胶囊两侧透出背景，
+      // 形成「悬浮」于内容之上的 iOS 药丸观感；Scaffold 会自动垫
+      // 手势条高度，edge-to-edge 下不被遮挡。
+      bottomNavigationBar: LiquidGlassDock(
+        destinations: const <DockDestination>[
+          DockDestination(
+            icon: Icons.rocket_launch_outlined,
+            activeIcon: Icons.rocket_launch_rounded,
+            label: '发现',
           ),
-          child: NavigationBar(
-            selectedIndex: _index,
-            onDestinationSelected: _switchTo,
-            // 半透明玻璃底色（glassBlur 时配合高斯模糊成磨砂质感）。
-            backgroundColor: navBarColor,
-            surfaceTintColor: navBarColor,
-            shadowColor: Colors.transparent,
-            destinations: const <Widget>[
-              NavigationDestination(
-                icon: Icon(Icons.rocket_launch_outlined),
-                selectedIcon: Icon(Icons.rocket_launch_rounded),
-                label: '发现',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.grid_view_outlined),
-                selectedIcon: Icon(Icons.grid_view_rounded),
-                label: '分类',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.search_outlined),
-                selectedIcon: Icon(Icons.search_rounded),
-                label: '搜索',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.person_outline_rounded),
-                selectedIcon: Icon(Icons.person_rounded),
-                label: '我的',
-              ),
-            ],
+          DockDestination(
+            icon: Icons.grid_view_outlined,
+            activeIcon: Icons.grid_view_rounded,
+            label: '分类',
           ),
-        ),
+          DockDestination(
+            icon: Icons.search_outlined,
+            activeIcon: Icons.search_rounded,
+            label: '搜索',
+          ),
+          DockDestination(
+            icon: Icons.person_outline_rounded,
+            activeIcon: Icons.person_rounded,
+            label: '我的',
+          ),
+        ],
+        selectedIndex: _index,
+        onSelected: _switchTo,
+        style: glassStyle,
+        blurEnabled: blurEffects,
       ),
     );
   }

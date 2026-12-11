@@ -228,22 +228,20 @@ void main() {
     });
   });
 
-  group('动画设置默认值（0.1.2）', () {
+  group('动画设置默认值（v0.1.4 移除物理仿真开关）', () {
     test('默认只开启页面转场与 Hero', () {
       final a = AnimationOptions();
       expect(a.pageTransitions, isTrue);
       expect(a.heroEnabled, isTrue);
-      expect(a.physicsAnimations, isFalse);
       expect(a.card3d, isFalse);
     });
 
-    test('fromMap 缺省回落默认值', () {
+    test('fromMap 缺省回落默认值（旧 anim_physics 键忽略）', () {
       final a = AnimationOptions.fromMap(<String, Object>{});
       expect(a.pageTransitions, isTrue);
       expect(a.heroEnabled, isTrue);
-      expect(a.physicsAnimations, isFalse);
       expect(a.card3d, isFalse);
-      // 显式覆盖生效
+      // 显式覆盖生效；旧 anim_physics 键不再被读取
       final b = AnimationOptions.fromMap(<String, Object>{
         'anim_physics': true,
         'anim_card3d': true,
@@ -252,7 +250,6 @@ void main() {
       });
       expect(b.pageTransitions, isFalse);
       expect(b.heroEnabled, isFalse);
-      expect(b.physicsAnimations, isTrue);
       expect(b.card3d, isTrue);
     });
   });

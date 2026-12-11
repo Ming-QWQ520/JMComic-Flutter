@@ -91,31 +91,3 @@ class GlassPanel extends StatelessWidget {
     );
   }
 }
-
-/// 毛玻璃底栏包装（底部导航栏等）。
-///
-/// [blur] 有可透内容（自定义背景 / 半透明前景）时才为 true，
-/// 由调用方判断，避免在纯色底上白白跑 saveLayer。
-class GlassBottomBar extends StatelessWidget {
-  const GlassBottomBar({
-    super.key,
-    required this.child,
-    required this.blur,
-  });
-
-  final Widget child;
-  final bool blur;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!blur) {
-      return ClipRect(child: child);
-    }
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: child,
-      ),
-    );
-  }
-}

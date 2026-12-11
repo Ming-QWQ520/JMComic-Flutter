@@ -13,13 +13,16 @@ import '../../services/image_store.dart';
 import '../../services/storage_service.dart';
 import '../../state/app_state.dart';
 import '../../widgets/feedback.dart';
+import '../../widgets/liquid_glass.dart';
 import '../user/about_page.dart';
+import 'dock_glass_settings_page.dart';
 
-/// 设置页（对齐 tonquer/JMComic-qt SettingView）。
+/// 设置页（v0.1.4 对齐 ashshay/hobo 的分组行卡风格）。
 ///
-/// 分组：主题配色（6 套，紧凑布局）、线路选择（API/图片 + 测速）、
-/// DoH、阅读设置（方向/音量键/常亮/预加载）、个性化（自定义背景 +
-/// 透明度滑杆）、安全（应用锁，仅 Android）、其他（清缓存）。
+/// 结构：外观（主题 / 底栏液态玻璃 / 动效）、阅读、线路选择、DoH、
+/// 下载、个性化、安全（仅 Android）、其他。
+/// 每组为一张圆角卡片，行 = 图标 + 标题 + 副标题 + 尾部控件/箭头；
+/// v0.1.4 移除「物理仿真动画」开关（底栏自带弹簧透镜动画）。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
@@ -56,558 +59,526 @@ class SettingsPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: <Widget>[
-          // ---------- 主题（跟随系统 + 青色双方案预览） ----------
-          SectionHeader(title: '主题配色'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, bottom: 10),
-                    child: Text('模式', style: tt.titleSmall),
-                  ),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<ThemeMode>(
-                      style: SegmentedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 10),
-                      ),
-                      segments: const <ButtonSegment<ThemeMode>>[
-                        ButtonSegment<ThemeMode>(
-                          value: ThemeMode.system,
-                          label: Text('跟随系统'),
-                          icon: Icon(Icons.brightness_auto_rounded, size: 17),
-                        ),
-                        ButtonSegment<ThemeMode>(
-                          value: ThemeMode.light,
-                          label: Text('浅色'),
-                          icon: Icon(Icons.light_mode_outlined, size: 17),
-                        ),
-                        ButtonSegment<ThemeMode>(
-                          value: ThemeMode.dark,
-                          label: Text('深色'),
-                          icon: Icon(Icons.dark_mode_outlined, size: 17),
-                        ),
-                      ],
-                      selected: <ThemeMode>{state.themeMode},
-                      onSelectionChanged: (Set<ThemeMode> s) =>
-                          state.setThemeMode(s.first),
+          // ---------------- 外观 ----------------
+          const SectionHeader(title: '外观'),
+          SettingsCard(
+            children: <Widget>[
+              // 主题模式（跟随系统 + 浅/深）。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                child: Text('主题模式', style: tt.titleSmall),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<ThemeMode>(
+                    style: SegmentedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 10),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, bottom: 6),
-                    child: Text('配色（青色）', style: tt.titleSmall),
-                  ),
-                  // 青色双方案预览（唯一色系，仅展示不可选；明暗由上方模式决定）
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: _SchemePreviewTile(
-                          title: '浅色·青',
-                          bg: SchemeColors.lightTeal.bg,
-                          surface: SchemeColors.lightTeal.surface,
-                          primary: SchemeColors.lightTeal.primary,
-                          active: state.scheme == ThemeScheme.lightTeal,
-                          onTap: () => state.setScheme(ThemeScheme.lightTeal),
-                        ),
+                    segments: const <ButtonSegment<ThemeMode>>[
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.system,
+                        label: Text('跟随系统'),
+                        icon: Icon(Icons.brightness_auto_rounded, size: 17),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _SchemePreviewTile(
-                          title: '深色·青',
-                          bg: SchemeColors.darkTeal.bg,
-                          surface: SchemeColors.darkTeal.surface,
-                          primary: SchemeColors.darkTeal.primary,
-                          active: state.scheme == ThemeScheme.darkTeal,
-                          onTap: () => state.setScheme(ThemeScheme.darkTeal),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.light,
+                        label: Text('浅色'),
+                        icon: Icon(Icons.light_mode_outlined, size: 17),
+                      ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.dark,
+                        label: Text('深色'),
+                        icon: Icon(Icons.dark_mode_outlined, size: 17),
+                      ),
+                    ],
+                    selected: <ThemeMode>{state.themeMode},
+                    onSelectionChanged: (Set<ThemeMode> s) =>
+                        state.setThemeMode(s.first),
+                  ),
+                ),
+              ),
+              const SettingsDivider(),
+              // 青色双方案预览（明暗由上方模式决定）。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                child: Text('配色（青色）', style: tt.titleSmall),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _SchemePreviewTile(
+                        title: '浅色·青',
+                        bg: SchemeColors.lightTeal.bg,
+                        surface: SchemeColors.lightTeal.surface,
+                        primary: SchemeColors.lightTeal.primary,
+                        active: state.scheme == ThemeScheme.lightTeal,
+                        onTap: () => state.setScheme(ThemeScheme.lightTeal),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _SchemePreviewTile(
+                        title: '深色·青',
+                        bg: SchemeColors.darkTeal.bg,
+                        surface: SchemeColors.darkTeal.surface,
+                        primary: SchemeColors.darkTeal.primary,
+                        active: state.scheme == ThemeScheme.darkTeal,
+                        onTap: () => state.setScheme(ThemeScheme.darkTeal),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SettingsDivider(),
+              // 底栏液态玻璃入口（v0.1.4 新增，对齐 hobo）。
+              SettingsRow(
+                icon: Icons.auto_awesome_outlined,
+                title: '底栏液态玻璃',
+                subtitle: _dockGlassSummary(state),
+                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                      builder: (_) => const DockGlassSettingsPage()),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ---------------- 动效 ----------------
+          const SectionHeader(title: '动效'),
+          SettingsCard(
+            children: <Widget>[
+              SettingsRow.switchRow(
+                icon: Icons.animation_rounded,
+                title: '页面转场动画',
+                subtitle: '页面推入/弹出时的滑动 + 淡入转场',
+                value: state.anim.pageTransitions,
+                onChanged: (bool v) =>
+                    state.setAnimOption(pageTransitions: v),
+              ),
+              const SettingsDivider(),
+              SettingsRow.switchRow(
+                icon: Icons.image_outlined,
+                title: 'Hero 封面联动',
+                subtitle: '封面从列表飞入详情页头图',
+                value: state.anim.heroEnabled,
+                onChanged: (bool v) => state.setAnimOption(hero: v),
+              ),
+              const SettingsDivider(),
+              SettingsRow.switchRow(
+                icon: Icons.threed_rotation_outlined,
+                title: '3D 卡片动画',
+                subtitle: '封面卡片随触摸位置透视倾斜',
+                value: state.anim.card3d,
+                onChanged: (bool v) => state.setAnimOption(card3d: v),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ---------------- 阅读 ----------------
+          const SectionHeader(title: '阅读设置'),
+          SettingsCard(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                child: Text('翻页方向', style: tt.titleSmall),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<ReadDirection>(
+                    style: SegmentedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 10),
+                    ),
+                    segments: const <ButtonSegment<ReadDirection>>[
+                      ButtonSegment<ReadDirection>(
+                          value: ReadDirection.vertical, label: Text('上下')),
+                      ButtonSegment<ReadDirection>(
+                          value: ReadDirection.horizontal, label: Text('左右')),
+                      ButtonSegment<ReadDirection>(
+                          value: ReadDirection.rightToLeft,
+                          label: Text('从右至左')),
+                    ],
+                    selected: <ReadDirection>{state.readDirection},
+                    onSelectionChanged: (Set<ReadDirection> s) =>
+                        state.setReadDirection(s.first),
+                  ),
+                ),
+              ),
+              const SettingsDivider(),
+              SettingsRow.switchRow(
+                icon: Icons.volume_up_outlined,
+                title: '音量键翻页',
+                value: state.volumeKeyPaging,
+                onChanged: (bool v) => state.setVolumeKeyPaging(v),
+              ),
+              const SettingsDivider(),
+              SettingsRow.switchRow(
+                icon: Icons.brightness_high_outlined,
+                title: '阅读时屏幕常亮',
+                value: state.keepScreenOn,
+                onChanged: (bool v) => state.setKeepScreenOn(v),
+              ),
+              const SettingsDivider(),
+              // 预加载页数（对齐 qt PreLoading）。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.download_for_offline_outlined,
+                        size: 20, color: cs.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text('预加载页数',
+                          style: tt.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600)),
+                    ),
+                    Text(
+                      '${state.preLoad}',
+                      style: tt.labelMedium?.copyWith(color: cs.primary),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 16, 10),
+                child: Slider(
+                  min: 1,
+                  max: 10,
+                  divisions: 9,
+                  value: state.preLoad.toDouble(),
+                  onChanged: (double v) => state.setPreLoad(v.round()),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ---------------- 线路 ----------------
+          const SectionHeader(title: '线路选择'),
+          SettingsCard(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                child: Text('API 线路', style: tt.titleSmall),
+              ),
+              RadioGroup<int>(
+                groupValue: state.apiIndex,
+                onChanged: (int? v) {
+                  if (v != null) state.setApiIndex(v);
+                },
+                child: Column(
+                  children: _apiOptions()
+                      .map(
+                        (MapEntry<int, String> e) => RadioListTile<int>(
+                          value: e.key,
+                          title: Text(e.value),
+                          subtitle: _speedSubtitle(
+                              context, state.speedResults, e.key),
+                          dense: true,
                         ),
+                      )
+                      .toList(),
+                ),
+              ),
+              const SettingsDivider(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                child: Text('图片线路', style: tt.titleSmall),
+              ),
+              RadioGroup<int>(
+                groupValue: state.imgIndex,
+                onChanged: (int? v) {
+                  if (v != null) state.setImgIndex(v);
+                },
+                child: Column(
+                  children: _imgOptions()
+                      .map(
+                        (MapEntry<int, String> e) => RadioListTile<int>(
+                          value: e.key,
+                          title: Text(e.value),
+                          subtitle: _speedSubtitle(
+                              context, state.imgSpeedResults, e.key),
+                          dense: true,
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+              const SettingsDivider(),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Align(
+                  alignment: Alignment.center,
+                  child: TextButton.icon(
+                    onPressed: state.speedTesting
+                        ? null
+                        : state.testApiSpeed,
+                    icon: state.speedTesting
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child:
+                                CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.speed_rounded, size: 18),
+                    label: const Text('线路测速（API + 图片）'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ---------------- DoH ----------------
+          const SectionHeader(title: 'DoH 加密解析'),
+          SettingsCard(
+            children: <Widget>[
+              SettingsRow.switchRow(
+                icon: Icons.security_outlined,
+                title: '启用 DoH',
+                subtitle: '绕过 DNS 污染，网络异常时可尝试开启',
+                value: state.enableDoh,
+                onChanged: (bool v) => state.setEnableDoh(v),
+              ),
+              if (state.enableDoh) ...<Widget>[
+                const SettingsDivider(),
+                RadioGroup<int>(
+                  groupValue: state.dohIndex + 1,
+                  onChanged: (int? v) {
+                    if (v != null) state.setDohIndex(v - 1);
+                  },
+                  child: Column(
+                    children: <Widget>[
+                      for (var i = 0;
+                          i < JmDomain.dohUrlList.value.length;
+                          i++)
+                        RadioListTile<int>(
+                          value: i + 1,
+                          title: Text(Uri.parse(
+                                  JmDomain.dohUrlList.value[i])
+                              .host),
+                          dense: true,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ---------------- 下载 ----------------
+          const SectionHeader(title: '下载设置'),
+          SettingsCard(
+            children: <Widget>[
+              SettingsRow(
+                icon: Icons.folder_open_rounded,
+                title: '下载位置',
+                subtitle: state.downloadDir.isEmpty
+                    ? DownloadManager.instance.defaultBase
+                    : state.downloadDir,
+                subtitleMaxLines: 2,
+                trailing: const Icon(Icons.edit_outlined, size: 18),
+                onTap: () => _editDownloadDir(context, state),
+              ),
+              const SettingsDivider(),
+              SettingsRow(
+                icon: Icons.folder_special_rounded,
+                title: '打开下载文件夹',
+                subtitle: '多章节漫画合并保存（不按章节分文件夹）',
+                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                onTap: () => _openDownloadFolder(context),
+              ),
+            const SettingsDivider(),
+              SettingsRow(
+                icon: Icons.sd_storage_rounded,
+                title: '存储权限',
+                subtitle: '下载到公共目录需要"所有文件访问"权限',
+                trailing: TextButton(
+                  onPressed: () => _ensureStorage(context),
+                  child: const Text('检查/授予'),
+                ),
+                onTap: null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ---------------- 个性化 ----------------
+          const SectionHeader(title: '个性化'),
+          SettingsCard(
+            children: <Widget>[
+              SettingsRow(
+                icon: Icons.wallpaper_rounded,
+                title: '自定义背景',
+                subtitle: state.hasCustomBackground
+                    ? '已设置（应用于除阅读器外的所有页面）'
+                    : '未设置，使用默认主题背景',
+                trailing: const Icon(Icons.edit_outlined, size: 18),
+                onTap: () => _pickBackground(context, state),
+              ),
+              if (state.hasCustomBackground) ...<Widget>[
+                const SettingsDivider(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(Icons.opacity_rounded,
+                          size: 20, color: cs.primary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text('背景透明度',
+                            style: tt.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w600)),
+                      ),
+                      Text(
+                        '${(state.backgroundOpacity * 100).round()}%',
+                        style: tt.labelMedium
+                            ?.copyWith(color: cs.primary),
                       ),
                     ],
                   ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          // ---------- 动画设置（四类动效独立开关） ----------
-          SectionHeader(title: '动画设置'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: <Widget>[
-                  SwitchListTile(
-                    dense: true,
-                    value: state.anim.pageTransitions,
-                    onChanged: (bool v) =>
-                        state.setAnimOption(pageTransitions: v),
-                    title: const Text('页面转场动画'),
-                    subtitle: const Text('页面推入/弹出时的滑动 + 淡入转场'),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 16, 4),
+                  child: _TunableSlider(
+                    value: (state.backgroundOpacity * 100)
+                        .round()
+                        .toDouble(),
+                    min: 0,
+                    divisions: 100,
+                    onCommit: (double v) =>
+                        state.setBackgroundOpacity(v / 100.0),
                   ),
-                  SwitchListTile(
-                    dense: true,
-                    value: state.anim.heroEnabled,
-                    onChanged: (bool v) => state.setAnimOption(hero: v),
-                    title: const Text('Hero 封面联动'),
-                    subtitle: const Text('封面从列表飞入详情页头图'),
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    value: state.anim.physicsAnimations,
-                    onChanged: (bool v) => state.setAnimOption(physics: v),
-                    title: const Text('物理仿真动画'),
-                    subtitle: const Text('弹簧回弹 / 阻尼滚动物理效果'),
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    value: state.anim.card3d,
-                    onChanged: (bool v) => state.setAnimOption(card3d: v),
-                    title: const Text('3D 卡片动画'),
-                    subtitle: const Text('封面卡片随触摸位置透视倾斜'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          // ---------- 线路 ----------
-          SectionHeader(title: '线路选择'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text('API 线路', style: tt.titleSmall),
-                  const SizedBox(height: 6),
-                  RadioGroup<int>(
-                    groupValue: state.apiIndex,
-                    onChanged: (int? v) {
-                      if (v != null) state.setApiIndex(v);
-                    },
-                    child: Column(
-                      children: _apiOptions()
-                          .map(
-                            (MapEntry<int, String> e) => RadioListTile<int>(
-                              value: e.key,
-                              title: Text(e.value),
-                              subtitle: _speedSubtitle(
-                                  context, state.speedResults, e.key),
-                              dense: true,
-                            ),
-                          )
-                          .toList(),
+                ),
+                const SettingsDivider(),
+                SettingsRow(
+                  icon: Icons.restart_alt_rounded,
+                  title: '恢复默认背景',
+                  onTap: () async {
+                    await state.setBackground('');
+                    // 关键修复：Windows 端"恢复默认背景后再设置会显示
+                    // 第一次设置的图片背景"——根因是旧图片文件残留于
+                    // 应用文档目录，恢复默认后未删除原文件，下次设置时
+                    // 仍是同一路径写入新字节，但 Image.file 缓存命中旧
+                    // 解码结果。这里在恢复默认时直接删除残留文件，避免
+                    // 下次设置时缓存命中。
+                    try {
+                      final docs =
+                          await getApplicationDocumentsDirectory();
+                      final old =
+                          File('${docs.path}/custom_background.img');
+                      if (old.existsSync()) await old.delete();
+                    } catch (_) {}
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已恢复默认背景')));
+                  },
+                ),
+              ],
+              const SettingsDivider(),
+              // 选项透明度：与背景透明度独立。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.tune_rounded, size: 20, color: cs.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text('选项透明度',
+                          style: tt.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600)),
                     ),
-                  ),
-                  const Divider(),
-                  Text('图片线路', style: tt.titleSmall),
-                  const SizedBox(height: 6),
-                  RadioGroup<int>(
-                    groupValue: state.imgIndex,
-                    onChanged: (int? v) {
-                      if (v != null) state.setImgIndex(v);
-                    },
-                    child: Column(
-                      children: _imgOptions()
-                          .map(
-                            (MapEntry<int, String> e) => RadioListTile<int>(
-                              value: e.key,
-                              title: Text(e.value),
-                              subtitle: _speedSubtitle(
-                                  context, state.imgSpeedResults, e.key),
-                              dense: true,
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: state.speedTesting
-                          ? null
-                          : state.testApiSpeed,
-                      icon: state.speedTesting
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.speed_rounded, size: 18),
-                      label: const Text('线路测速（API + 图片）'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          // ---------- DoH ----------
-          SectionHeader(title: 'DoH 加密解析'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: <Widget>[
-                  SwitchListTile(
-                    value: state.enableDoh,
-                    onChanged: (bool v) => state.setEnableDoh(v),
-                    title: const Text('启用 DoH'),
-                    subtitle: const Text('绕过 DNS 污染，网络异常时可尝试开启'),
-                    dense: true,
-                  ),
-                  if (state.enableDoh)
-                    RadioGroup<int>(
-                      groupValue: state.dohIndex + 1,
-                      onChanged: (int? v) {
-                        if (v != null) state.setDohIndex(v - 1);
-                      },
-                      child: Column(
-                        children: <Widget>[
-                          for (var i = 0;
-                              i < JmDomain.dohUrlList.value.length;
-                              i++)
-                            RadioListTile<int>(
-                              value: i + 1,
-                              title: Text(Uri.parse(
-                                      JmDomain.dohUrlList.value[i])
-                                  .host),
-                              dense: true,
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          // ---------- 阅读 ----------
-          SectionHeader(title: '阅读设置'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  // 翻页方向：使用 SegmentedButton + 标签置于按钮上方，
-                  // 修复"上下/左右"模式下文字位置偏差（此前 Padding 不对称，
-                  // 短文本居左对齐时与下方按钮错位）。
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text('翻页方向',
-                            style: tt.titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          width: double.infinity,
-                          child: SegmentedButton<ReadDirection>(
-                            // 全宽 SegmentedButton：每段等宽，标签居中，
-                            // 短/长标签对齐一致。
-                            style: SegmentedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 10),
-                            ),
-                            segments:
-                                const <ButtonSegment<ReadDirection>>[
-                              ButtonSegment<ReadDirection>(
-                                  value: ReadDirection.vertical,
-                                  label: Text('上下')),
-                              ButtonSegment<ReadDirection>(
-                                  value: ReadDirection.horizontal,
-                                  label: Text('左右')),
-                              ButtonSegment<ReadDirection>(
-                                  value: ReadDirection.rightToLeft,
-                                  label: Text('从右至左')),
-                            ],
-                            selected: <ReadDirection>{state.readDirection},
-                            onSelectionChanged: (Set<ReadDirection> s) =>
-                                state.setReadDirection(s.first),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SwitchListTile(
-                    value: state.volumeKeyPaging,
-                    onChanged: (bool v) => state.setVolumeKeyPaging(v),
-                    title: const Text('音量键翻页'),
-                    dense: true,
-                  ),
-                  SwitchListTile(
-                    value: state.keepScreenOn,
-                    onChanged: (bool v) => state.setKeepScreenOn(v),
-                    title: const Text('阅读时屏幕常亮'),
-                    dense: true,
-                  ),
-                  // 预加载页数（对齐 qt PreLoading）
-                  ListTile(
-                    dense: true,
-                    title: const Text('预加载页数'),
-                    trailing: SizedBox(
-                      width: 160,
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Slider(
-                              min: 1,
-                              max: 10,
-                              divisions: 9,
-                              value: state.preLoad.toDouble(),
-                              onChanged: (double v) =>
-                                  state.setPreLoad(v.round()),
-                            ),
-                          ),
-                          SizedBox(
-                              width: 26,
-                              child: Text('${state.preLoad}',
-                                  textAlign: TextAlign.center)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          // ---------- 下载 ----------
-          SectionHeader(title: '下载设置'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: <Widget>[
-                  ListTile(
-                    dense: true,
-                    leading: Icon(Icons.folder_open_rounded,
-                        size: 20, color: cs.primary),
-                    title: const Text('下载位置'),
-                    subtitle: Text(
-                      state.downloadDir.isEmpty
-                          ? DownloadManager.instance.defaultBase
-                          : state.downloadDir,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.edit_outlined, size: 18),
-                    onTap: () => _editDownloadDir(context, state),
-                  ),
-                  ListTile(
-                    dense: true,
-                    leading: Icon(Icons.folder_special_rounded,
-                        size: 20, color: cs.primary),
-                    title: const Text('打开下载文件夹'),
-                    subtitle: const Text('调用系统文件管理器浏览已下载内容'),
-                    onTap: () => _openDownloadFolder(context),
-                  ),
-                  ListTile(
-                    dense: true,
-                    leading: Icon(Icons.sd_storage_rounded,
-                        size: 20, color: cs.primary),
-                    title: const Text('存储权限'),
-                    subtitle: const Text('下载到公共目录需要"所有文件访问"权限'),
-                    trailing: TextButton(
-                      onPressed: () => _ensureStorage(context),
-                      child: const Text('检查/授予'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          // ---------- 个性化（自定义背景 + 透明度滑杆） ----------
-          SectionHeader(title: '个性化'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: <Widget>[
-                  ListTile(
-                    dense: true,
-                    leading: Icon(Icons.wallpaper_rounded,
-                        size: 20, color: cs.primary),
-                    title: const Text('自定义背景'),
-                    subtitle: Text(
-                      state.hasCustomBackground
-                          ? '已设置（应用于除阅读器外的所有页面）'
-                          : '未设置，使用默认主题背景',
-                    ),
-                    trailing: const Icon(Icons.edit_outlined, size: 18),
-                    onTap: () => _pickBackground(context, state),
-                  ),
-                  // 自定义背景透明度（仅当设置了背景时显示）。
-                  // 滑杆布局重设计：去除提示副标题，滑杆放在名称下方
-                  // 占整行宽度，调节更顺手。
-                  if (state.hasCustomBackground) ...<Widget>[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(Icons.opacity_rounded,
-                              size: 20, color: cs.primary),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text('背景透明度',
-                                style: tt.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w600)),
-                          ),
-                          Text(
-                            '${(state.backgroundOpacity * 100).round()}%',
-                            style: tt.labelMedium
-                                ?.copyWith(color: cs.primary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 0, 16, 4),
-                      child: _TunableSlider(
-                        value: (state.backgroundOpacity * 100)
-                            .round()
-                            .toDouble(),
-                        min: 0,
-                        divisions: 100,
-                        onCommit: (double v) =>
-                            state.setBackgroundOpacity(v / 100.0),
-                      ),
-                    ),
-                    ListTile(
-                      dense: true,
-                      leading: Icon(Icons.restart_alt_rounded,
-                          size: 20, color: cs.primary),
-                      title: const Text('恢复默认背景'),
-                      onTap: () async {
-                        await state.setBackground('');
-                        // 关键修复：Windows 端"恢复默认背景后再设置会显示
-                        // 第一次设置的图片背景"——根因是旧图片文件残留于
-                        // 应用文档目录，恢复默认后未删除原文件，下次设置时
-                        // 仍是同一路径写入新字节，但 Image.file 缓存命中旧
-                        // 解码结果。这里在恢复默认时直接删除残留文件，避免
-                        // 下次设置时缓存命中。
-                        try {
-                          final docs =
-                              await getApplicationDocumentsDirectory();
-                          final old =
-                              File('${docs.path}/custom_background.img');
-                          if (old.existsSync()) await old.delete();
-                        } catch (_) {}
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('已恢复默认背景')));
-                      },
+                    Text(
+                      '${(state.cardOpacity * 100).round()}%',
+                      style: tt.labelMedium?.copyWith(color: cs.primary),
                     ),
                   ],
-                  // 选项透明度：与背景透明度独立。控制前景 UI 元素
-                  // （卡片/底栏/列表项/弹窗/筛选按钮）的半透明程度。
-                  // 即使未设置自定义背景也可调（默认 100% 完全不透明）。
-                  // 滑杆布局重设计：去除提示副标题，滑杆放在名称下方
-                  // 占整行宽度；范围 10~100（最低 10% 避免前景完全透明）。
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                    child: Row(
-                      children: <Widget>[
-                        Icon(Icons.tune_rounded, size: 20, color: cs.primary),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text('选项透明度',
-                              style: tt.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w600)),
-                        ),
-                        Text(
-                          '${(state.cardOpacity * 100).round()}%',
-                          style: tt.labelMedium?.copyWith(color: cs.primary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 16, 8),
-                    child: _TunableSlider(
-                      value: (state.cardOpacity * 100).round().toDouble(),
-                      min: 10,
-                      divisions: 90,
-                      onCommit: (double v) => state.setCardOpacity(v / 100.0),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          // ---------- 安全 ----------
-          if (Platform.isAndroid) ...<Widget>[
-            SectionHeader(title: '安全'),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: SwitchListTile(
-                  dense: true,
-                  value: state.appLockEnabled,
-                  onChanged: (bool v) => _toggleAppLock(context, v),
-                  title: const Text('应用锁'),
-                  subtitle: Text(state.appLockEnabled
-                      ? '已开启：进入应用需通过指纹/面容/锁屏密码认证'
-                      : '使用手机本地指纹、面容或锁屏密码保护应用'),
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 16, 8),
+                child: _TunableSlider(
+                  value: (state.cardOpacity * 100).round().toDouble(),
+                  min: 10,
+                  divisions: 90,
+                  onCommit: (double v) => state.setCardOpacity(v / 100.0),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // ---------------- 安全 ----------------
+          if (Platform.isAndroid) ...<Widget>[
+            const SectionHeader(title: '安全'),
+            SettingsCard(
+              children: <Widget>[
+                SettingsRow.switchRow(
+                  icon: Icons.lock_outline_rounded,
+                  title: '应用锁',
+                  subtitle: state.appLockEnabled
+                      ? '已开启：进入应用需通过指纹/面容/锁屏密码认证'
+                      : '使用手机本地指纹、面容或锁屏密码保护应用',
+                  value: state.appLockEnabled,
+                  onChanged: (bool v) => _toggleAppLock(context, v),
+                ),
+              ],
             ),
             const SizedBox(height: 14),
           ],
-          // ---------- 其他 ----------
-          SectionHeader(title: '其他'),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: <Widget>[
-                  ListTile(
-                    dense: true,
-                    leading: Icon(Icons.image_outlined,
-                        size: 20, color: cs.primary),
-                    title: const Text('清理图片缓存'),
-                    subtitle: const Text('封面/头像的内存与磁盘缓存'),
-                    onTap: () => _clearImageCache(context),
-                  ),
-                  ListTile(
-                    dense: true,
-                    leading: Icon(Icons.cleaning_services_rounded,
-                        size: 20, color: cs.primary),
-                    title: const Text('清理下载缓存'),
-                    subtitle: const Text('删除全部已下载章节（不影响收藏与自定义背景）'),
-                    onTap: () => _clearDownloads(context),
-                  ),
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.info_outline_rounded, size: 20),
-                    title: const Text('关于'),
-                    subtitle: const Text(
-                        '项目介绍 / 作者 / 相关链接'),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                          builder: (_) => const AboutPage()),
-                    ),
-                  ),
-                ],
+          // ---------------- 其他 ----------------
+          const SectionHeader(title: '其他'),
+          SettingsCard(
+            children: <Widget>[
+              SettingsRow(
+                icon: Icons.image_outlined,
+                title: '清理图片缓存',
+                subtitle: '封面/头像的内存与磁盘缓存',
+                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                onTap: () => _clearImageCache(context),
               ),
-            ),
+              const SettingsDivider(),
+              SettingsRow(
+                icon: Icons.cleaning_services_rounded,
+                title: '清理下载缓存',
+                subtitle: '删除全部已下载漫画（不影响收藏与自定义背景）',
+                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                onTap: () => _clearDownloads(context),
+              ),
+              const SettingsDivider(),
+              SettingsRow(
+                icon: Icons.info_outline_rounded,
+                title: '关于',
+                subtitle: '项目介绍 / 作者 / 相关链接',
+                trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                      builder: (_) => const AboutPage()),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 24),
         ],
       ),
     );
+  }
+
+  /// 底栏玻璃当前配置摘要（入口副标题，动态展示）。
+  String _dockGlassSummary(AppState state) {
+    if (!state.dockBlurEffects) return '已关闭模糊效果';
+    if (state.dockStyle == DockGlassPreset.prism) {
+      return 'Prism 磨砂 · 点击调节';
+    }
+    final frost = (state.dockFrost * 100).round();
+    final refract = (state.dockRefraction * 100).round();
+    return '清透玻璃 · 磨砂$frost% · 折射$refract%';
   }
 
   /// 线路测速结果子标题：固定宽度对齐，避免短文本"不可用 / 12 ms"
@@ -745,7 +716,9 @@ class SettingsPage extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const Text('下载内容将保存到该目录下的 [漫画号] 子文件夹中。'),
+            const Text(
+                '下载内容将保存到该目录下的 [漫画号] 子文件夹中。\n'
+                '多章节漫画的各章节图片合并保存在同一文件夹（不按章节分类），离线阅读时自动按章节顺序连续阅读。'),
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
@@ -798,6 +771,7 @@ class SettingsPage extends StatelessWidget {
         ],
       ),
     );
+
     if (saved != true) return;
     // 恢复默认 = 文本框被清空。
     final path = ctrl.text.trim();
@@ -859,17 +833,13 @@ class SettingsPage extends StatelessWidget {
         .showSnackBar(const SnackBar(content: Text('图片缓存已清理')));
   }
 
-  /// 清理下载缓存。修复：原实现会删除 baseDir 整树，但 baseDir
-  /// 路径与"应用文档目录"在 Android 上不同分区，绝不会误伤
-  /// `custom_background.img` 等自定义背景文件。但部分用户自定义背景
-  /// 路径若指向下载目录子目录，删除后会让背景文件丢失。
-  /// 这里仅删除每个 [漫画号] 子目录，保留 baseDir 本身。
+  /// 清理下载缓存：仅删除每个 [漫画号] 子目录，保留 baseDir 自身。
   Future<void> _clearDownloads(BuildContext context) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (BuildContext c) => AlertDialog(
         title: const Text('清理下载缓存'),
-        content: const Text('确定删除全部已下载的章节图片吗？\n'
+        content: const Text('确定删除全部已下载的漫画吗？\n'
             '（不会影响收藏、登录态与自定义背景）'),
         actions: <Widget>[
           TextButton(
@@ -896,6 +866,153 @@ class SettingsPage extends StatelessWidget {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('已清理')));
+  }
+}
+
+// ===================================================================
+// hobo 风格设置组件：分组卡片 + 行（图标 + 标题 + 副标题 + 尾部）。
+// ===================================================================
+
+/// 分组卡片容器：圆角 + 主题表面色 + 微投影。
+class SettingsCard extends StatelessWidget {
+  const SettingsCard({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: cs.outlineVariant.withValues(alpha: 0.35),
+          width: 0.6,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      ),
+    );
+  }
+}
+
+/// 组内分隔线。
+class SettingsDivider extends StatelessWidget {
+  const SettingsDivider({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      height: 0.5,
+      color: cs.outlineVariant.withValues(alpha: 0.5),
+    );
+  }
+}
+
+/// 设置行：左侧圆角图标底 + 标题/副标题 + 尾部控件或箭头。
+class SettingsRow extends StatelessWidget {
+  const SettingsRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.subtitleMaxLines = 1,
+    this.trailing,
+    this.onTap,
+  })  : _switchValue = null,
+        _switchOnChanged = null;
+
+  /// 开关行便捷构造。
+  const SettingsRow.switchRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    required ValueChanged<bool> onChanged,
+    required bool value,
+  })  : _switchValue = value,
+        _switchOnChanged = onChanged,
+        subtitleMaxLines = 1,
+        trailing = null,
+        onTap = null;
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final int subtitleMaxLines;
+  final Widget? trailing;
+
+  /// 点击回调（整行可点）。
+  final VoidCallback? onTap;
+
+  /// 开关行状态（仅 switchRow 构造时有效）。
+  final bool? _switchValue;
+  final ValueChanged<bool>? _switchOnChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final bool? switchValue = _switchValue;
+    final hasSwitch = switchValue != null;
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 19, color: cs.primary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600)),
+                if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    maxLines: subtitleMaxLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.bodySmall
+                        ?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (hasSwitch)
+            Switch(value: switchValue, onChanged: _switchOnChanged)
+          else if (trailing != null)
+            DefaultTextStyle(
+              style: tt.bodyMedium ?? const TextStyle(),
+              child: IconTheme(
+                data: IconThemeData(color: cs.onSurfaceVariant, size: 20),
+                child: trailing!,
+              ),
+            ),
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, child: row);
   }
 }
 
