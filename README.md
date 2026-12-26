@@ -13,6 +13,9 @@
 
 一个使用 **Flutter 3.47.5 (Dart 3.13.4)** 开发的跨平台（Android / Windows）漫画阅读客户端。**仅供学习研究，请勿用于商业用途；请于下载后 24 小时内删除，请支持正版。**
 
+
+A cross-platform (Android / Windows) comic reader built with Flutter for the JMComic API: offline download with scrambled-image reorder, multi-CDN + DoH switching and custom theming. For learning and research only.
+
 ## 功能特性
 
 - **在线阅读**：漫画详情、多章节/单章目录（单章作品支持点击页码直达对应页）、乱序图片还原（Canvas 切片算法）、双指缩放
